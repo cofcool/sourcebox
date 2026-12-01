@@ -2,46 +2,92 @@ package desktop
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/example/thesourcebox-desktop/internal/service"
 	"github.com/example/thesourcebox-desktop/internal/store"
 )
 
 type Workspace struct {
-	services   *service.Services
-	page       string
-	message    string
-	lastRun    string
-	backend    string
-	username   string
-	password   string
-	testPath   string
-	name       string
-	executable string
-	argsJSON   string
-	workingDir string
-	timeout    string
-	commands   []store.Command
-	history    []store.History
-	counts     store.SourceboxCounts
-	actions    []store.SourceboxActionSummary
-	notes      []store.SourceboxNote
-	photos     []store.SourceboxPhotoSummary
+	services          *service.Services
+	page              string
+	message           string
+	lastRun           string
+	backend           string
+	username          string
+	password          string
+	testPath          string
+	name              string
+	executable        string
+	argsJSON          string
+	workingDir        string
+	timeout           string
+	commands          []store.Command
+	history           []store.History
+	counts            store.SourceboxCounts
+	actions           []store.SourceboxActionSummary
+	notes             []store.SourceboxNote
+	photos            []store.SourceboxPhotoSummary
+	mainWindow        *mygo.Window
+	timerName         string
+	timerWorkInput    string
+	timerBreakInput   string
+	timerWorkMinutes  int
+	timerBreakMinutes int
+	timerRuleID       string
+	timerRunning      bool
+	timerPaused       bool
+	timerWorkPhase    bool
+	timerRemaining    time.Duration
+	timerDeadline     time.Time
+	timerPhaseStarted time.Time
+	timerElapsed      time.Duration
+	timerStop         chan struct{}
+	timerGeneration   uint64
+	timerCycles       int
+	timerSaving       bool
+	restOverlay       *mygo.Window
 }
 
 func NewWorkspace(services *service.Services) *Workspace {
 	w := &Workspace{
-		services: services,
-		page:     "today",
-		backend:  services.BackendURL(),
-		testPath: "/health",
-		argsJSON: "[]",
-		timeout:  "30",
+		services:          services,
+		page:              "today",
+		backend:           services.BackendURL(),
+		testPath:          "/health",
+		argsJSON:          "[]",
+		timeout:           "30",
+		timerName:         "专注",
+		timerWorkInput:    "40",
+		timerBreakInput:   "5",
+		timerWorkMinutes:  40,
+		timerBreakMinutes: 5,
+		timerWorkPhase:    true,
+		timerRemaining:    40 * time.Minute,
 	}
 	w.refresh()
+	w.loadTimerPreferences()
+	for _, action := range w.actions {
+		if action.Type == "timer" {
+			if workMinutes, breakMinutes, ok := parseTimerRule(action.Remark); ok {
+				w.timerRuleID = action.ID
+				w.timerName = action.Name
+				w.timerWorkMinutes, w.timerBreakMinutes = workMinutes, breakMinutes
+				w.timerWorkInput, w.timerBreakInput = strconv.Itoa(workMinutes), strconv.Itoa(breakMinutes)
+				w.timerRemaining = time.Duration(workMinutes) * time.Minute
+				break
+			}
+		}
+	}
 	return w
+}
+
+func (w *Workspace) SetMainWindow(window *mygo.Window) {
+	w.mainWindow = window
 }
 
 func (w *Workspace) View(c *ui.Context) {
@@ -52,6 +98,7 @@ func (w *Workspace) View(c *ui.Context) {
 				ui.SidebarItem(c, "todos", nil, "待办")
 				ui.SidebarItem(c, "habits", nil, "习惯")
 				ui.SidebarItem(c, "tasks", nil, "任务")
+				ui.SidebarItem(c, "timer", nil, "番茄钟")
 			})
 			ui.SidebarSection(c, "更多", nil, func() {
 				ui.SidebarItem(c, "notes", nil, "便笺")
@@ -87,6 +134,8 @@ func (w *Workspace) View(c *ui.Context) {
 					switch w.page {
 					case "today":
 						w.today(c)
+					case "timer":
+						w.timerPage(c)
 					case "todos", "habits", "tasks", "notes", "books", "photos", "server-tools":
 						w.module(c)
 					case "commands":
@@ -115,6 +164,8 @@ func (w *Workspace) pageTitle() string {
 		return "习惯"
 	case "tasks":
 		return "任务"
+	case "timer":
+		return "番茄钟"
 	case "notes":
 		return "便笺"
 	case "books":
@@ -132,6 +183,93 @@ func (w *Workspace) pageTitle() string {
 	default:
 		return "今日 · 概览"
 	}
+}
+
+func (w *Workspace) timerPage(c *ui.Context) {
+	w.panel(c, "番茄钟规则", "可使用已同步的 Android 计时规则，也可以在下方设置桌面计时。", func() {
+		for _, action := range w.actions {
+			workMinutes, breakMinutes, ok := parseTimerRule(action.Remark)
+			if action.Type != "timer" || !ok {
+				continue
+			}
+			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).Gap(3).Children(func() {
+					ui.Text(c, action.Name).Bold()
+					ui.Text(c, fmt.Sprintf("专注 %d 分钟 · 休息 %d 分钟", workMinutes, breakMinutes)).FontSize(12)
+				})
+				if ui.Button(c, "选择").Clicked() {
+					if w.timerRunning || w.timerPaused {
+						w.message = "当前计时正在进行，结束或重置后再切换规则。"
+					} else {
+						w.timerRuleID, w.timerName = action.ID, action.Name
+						w.timerWorkMinutes, w.timerBreakMinutes = workMinutes, breakMinutes
+						w.timerWorkInput, w.timerBreakInput = strconv.Itoa(workMinutes), strconv.Itoa(breakMinutes)
+						w.timerRemaining = time.Duration(workMinutes) * time.Minute
+						w.message = "已选择计时规则：" + action.Name
+					}
+				}
+			})
+		}
+		if w.services.BackendURL() == "" {
+			ui.Text(c, "当前离线运行；保存的计时规则和阶段记录仅保存在本机。").FontSize(12)
+		}
+	})
+	w.panel(c, "计时器", "专注结束后自动开始休息；休息期间将显示全屏遮罩。", func() {
+		ui.TextInput(c, &w.timerName).Label("规则名称").FillWidth().Disabled(w.timerRunning || w.timerPaused || w.timerSaving)
+		ui.Row(c).FillWidth().Gap(12).Children(func() {
+			ui.TextInput(c, &w.timerWorkInput).Label("专注（分钟）").Width(180).
+				Disabled(w.timerRunning || w.timerPaused || w.timerSaving)
+			ui.TextInput(c, &w.timerBreakInput).Label("休息（分钟）").Width(180).
+				Disabled(w.timerRunning || w.timerPaused || w.timerSaving)
+		})
+		phase := "准备专注"
+		if w.timerPaused {
+			if w.timerWorkPhase {
+				phase = "专注已暂停"
+			} else {
+				phase = "休息已暂停"
+			}
+		} else if w.timerRunning {
+			if w.timerWorkPhase {
+				phase = "专注中"
+			} else {
+				phase = "休息中"
+			}
+		}
+		ui.Text(c, phase).FontSize(16).Bold()
+		ui.Text(c, formatTimerRemaining(w.timerRemaining)).FontSize(48).Bold()
+		ui.Text(c, fmt.Sprintf("已完成 %d 个周期", w.timerCycles)).FontSize(13)
+		ui.Row(c).Gap(10).Children(func() {
+			startLabel := "开始"
+			if w.timerRunning {
+				startLabel = "暂停"
+			} else if w.timerPaused {
+				startLabel = "继续"
+			}
+			if w.timerRunning && !w.timerWorkPhase {
+				ui.Text(c, "休息中")
+			} else {
+				if ui.PrimaryButton(c, startLabel).Clicked() {
+					if w.timerRunning {
+						w.pausePomodoro()
+					} else {
+						w.startPomodoro()
+					}
+				}
+			}
+			if ui.Button(c, "重置").Clicked() {
+				w.resetPomodoro()
+			}
+			if !w.timerRunning && !w.timerPaused && !w.timerSaving {
+				if ui.Button(c, "保存规则").Clicked() {
+					w.saveTimerRule(false)
+				}
+			}
+		})
+		if w.timerSaving {
+			ui.Text(c, "正在保存计时规则…").FontSize(12)
+		}
+	})
 }
 
 func (w *Workspace) today(c *ui.Context) {
@@ -483,6 +621,331 @@ func (w *Workspace) runCommand(id string) {
 	w.lastRun = fmt.Sprintf("%s · 退出码 %d · %d ms\n%s\n%s",
 		result.Command, result.ExitCode, result.DurationMS, result.Stdout, result.Stderr)
 	w.refresh()
+}
+
+func (w *Workspace) loadTimerPreferences() {
+	workMinutes, breakMinutes, err := w.services.TimerSettings()
+	if err != nil {
+		w.message = "读取计时设置失败：" + err.Error()
+		return
+	}
+	w.timerWorkMinutes, w.timerBreakMinutes = workMinutes, breakMinutes
+	w.timerWorkInput, w.timerBreakInput = strconv.Itoa(workMinutes), strconv.Itoa(breakMinutes)
+	w.timerRemaining = time.Duration(workMinutes) * time.Minute
+}
+
+func (w *Workspace) setTimerMinutes(workMinutes, breakMinutes int) {
+	if workMinutes < 1 || workMinutes > 240 || breakMinutes < 1 || breakMinutes > 240 {
+		return
+	}
+	w.timerWorkMinutes, w.timerBreakMinutes = workMinutes, breakMinutes
+	w.timerRemaining = time.Duration(workMinutes) * time.Minute
+}
+
+func (w *Workspace) startPomodoro() {
+	if w.timerSaving || w.timerRunning {
+		return
+	}
+	if w.timerPaused {
+		w.timerPaused = false
+		w.timerRunning = true
+		w.timerDeadline = time.Now().Add(w.timerRemaining)
+		w.timerPhaseStarted = time.Now()
+		w.startTimerTicker()
+		return
+	}
+	workMinutes, err := strconv.Atoi(strings.TrimSpace(w.timerWorkInput))
+	if err != nil {
+		w.message = "专注时长必须是 1 到 240 之间的整数。"
+		return
+	}
+	breakMinutes, err := strconv.Atoi(strings.TrimSpace(w.timerBreakInput))
+	if err != nil {
+		w.message = "休息时长必须是 1 到 240 之间的整数。"
+		return
+	}
+	if workMinutes < 1 || workMinutes > 240 || breakMinutes < 1 || breakMinutes > 240 {
+		w.message = "专注和休息时长必须在 1 到 240 分钟之间。"
+		return
+	}
+	w.setTimerMinutes(workMinutes, breakMinutes)
+	w.saveTimerRule(true)
+}
+
+func (w *Workspace) pausePomodoro() {
+	if !w.timerRunning || !w.timerWorkPhase {
+		return
+	}
+	w.timerRemaining = max(time.Until(w.timerDeadline), 0)
+	w.timerElapsed += time.Since(w.timerPhaseStarted)
+	w.timerRunning = false
+	w.timerPaused = true
+	w.stopTimerTicker()
+}
+
+func (w *Workspace) resetPomodoro() {
+	if w.timerRunning || w.timerPaused {
+		w.saveCurrentTimerPhase()
+	}
+	w.stopTimerTicker()
+	w.closeRestOverlay()
+	w.timerRunning = false
+	w.timerPaused = false
+	w.timerWorkPhase = true
+	w.timerElapsed = 0
+	w.timerRemaining = time.Duration(w.timerWorkMinutes) * time.Minute
+	w.message = "计时已重置。"
+}
+
+func (w *Workspace) saveTimerRule(startAfterSave bool) {
+	if w.timerSaving {
+		return
+	}
+	workMinutes, err := strconv.Atoi(strings.TrimSpace(w.timerWorkInput))
+	if err != nil {
+		w.message = "专注时长必须是 1 到 240 之间的整数。"
+		return
+	}
+	breakMinutes, err := strconv.Atoi(strings.TrimSpace(w.timerBreakInput))
+	if err != nil {
+		w.message = "休息时长必须是 1 到 240 之间的整数。"
+		return
+	}
+	if workMinutes < 1 || workMinutes > 240 || breakMinutes < 1 || breakMinutes > 240 {
+		w.message = "专注和休息时长必须在 1 到 240 分钟之间。"
+		return
+	}
+	if strings.TrimSpace(w.timerName) == "" {
+		w.message = "规则名称不能为空。"
+		return
+	}
+	if w.mainWindow == nil {
+		w.message = "计时器窗口尚未就绪。"
+		return
+	}
+	w.timerSaving = true
+	w.message = "正在保存计时规则…"
+	id, name := w.timerRuleID, strings.TrimSpace(w.timerName)
+	go func() {
+		action, err := w.services.SaveTimerRule(id, name, workMinutes, breakMinutes)
+		w.mainWindow.Update(func() {
+			w.timerSaving = false
+			if err != nil {
+				w.message = "保存计时规则失败：" + err.Error()
+				return
+			}
+			w.timerRuleID = action.ID
+			w.timerName = action.Name
+			w.setTimerMinutes(workMinutes, breakMinutes)
+			w.refresh()
+			w.message = "计时规则已保存。"
+			if startAfterSave {
+				w.beginTimerPhase(true, time.Duration(workMinutes)*time.Minute)
+			}
+		})
+	}()
+}
+
+func (w *Workspace) beginTimerPhase(isWork bool, duration time.Duration) {
+	w.stopTimerTicker()
+	w.timerWorkPhase = isWork
+	w.timerRunning = true
+	w.timerPaused = false
+	w.timerRemaining = duration
+	w.timerElapsed = 0
+	w.timerPhaseStarted = time.Now()
+	w.timerDeadline = w.timerPhaseStarted.Add(duration)
+	w.startTimerTicker()
+}
+
+func (w *Workspace) startTimerTicker() {
+	w.stopTimerTicker()
+	w.timerGeneration++
+	generation := w.timerGeneration
+	stop := make(chan struct{})
+	w.timerStop = stop
+	window := w.mainWindow
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				if window == nil {
+					return
+				}
+				window.Update(func() {
+					if generation != w.timerGeneration || !w.timerRunning {
+						return
+					}
+					remaining := time.Until(w.timerDeadline)
+					if remaining <= 0 {
+						if w.timerWorkPhase {
+							w.finishWorkPhase()
+						} else {
+							w.finishBreakPhase()
+						}
+						return
+					}
+					w.timerRemaining = (remaining + time.Second - 1) / time.Second * time.Second
+					if w.restOverlay != nil {
+						w.restOverlay.Invalidate()
+					}
+				})
+			}
+		}
+	}()
+}
+
+func (w *Workspace) stopTimerTicker() {
+	if w.timerStop != nil {
+		close(w.timerStop)
+		w.timerStop = nil
+	}
+	w.timerGeneration++
+}
+
+func (w *Workspace) finishWorkPhase() {
+	w.saveCurrentTimerPhase()
+	w.notifyTimer("专注时间结束", "休息时间到了，请放松一下。", "work")
+	w.timerWorkPhase = false
+	w.timerRemaining = time.Duration(w.timerBreakMinutes) * time.Minute
+	w.timerElapsed = 0
+	w.timerPhaseStarted = time.Now()
+	w.timerDeadline = w.timerPhaseStarted.Add(w.timerRemaining)
+	w.openRestOverlay()
+}
+
+func (w *Workspace) finishBreakPhase() {
+	w.saveCurrentTimerPhase()
+	w.stopTimerTicker()
+	w.timerCycles++
+	w.timerRunning = false
+	w.timerPaused = false
+	w.timerWorkPhase = true
+	w.timerElapsed = 0
+	w.timerRemaining = time.Duration(w.timerWorkMinutes) * time.Minute
+	w.closeRestOverlay()
+	w.notifyTimer("休息时间结束", "可以开始下一轮专注。", "break")
+	w.message = "休息结束，点击“开始”启动下一轮专注。"
+}
+
+func (w *Workspace) endBreakAndStartNext() {
+	if !w.timerRunning || w.timerWorkPhase {
+		return
+	}
+	w.finishBreakPhase()
+	w.beginTimerPhase(true, time.Duration(w.timerWorkMinutes)*time.Minute)
+	w.message = "已结束休息，开始新一轮专注。"
+}
+
+func (w *Workspace) saveCurrentTimerPhase() {
+	if w.timerRuleID == "" {
+		return
+	}
+	elapsed := w.timerElapsed + time.Since(w.timerPhaseStarted)
+	duration := time.Duration(w.timerWorkMinutes) * time.Minute
+	phase, ruleMinutes := "work", w.timerWorkMinutes
+	if !w.timerWorkPhase {
+		duration = time.Duration(w.timerBreakMinutes) * time.Minute
+		phase, ruleMinutes = "break", w.timerBreakMinutes
+	}
+	if elapsed > duration {
+		elapsed = duration
+	}
+	id := w.timerRuleID
+	go func() {
+		if err := w.services.SaveTimerPhase(id, phase, elapsed, ruleMinutes); err != nil {
+			w.mainWindow.Update(func() {
+				w.message = fmt.Sprintf("保存%s阶段记录失败：%s", phaseLabel(phase), err)
+			})
+		}
+	}()
+}
+
+func (w *Workspace) notifyTimer(title, body, phase string) {
+	notice := mygo.NewNotification(mygo.NotificationOptions{
+		ID:    fmt.Sprintf("pomodoro-%s-%d", phase, w.timerCycles),
+		Title: title, Body: body, Group: "pomodoro",
+	})
+	window := w.mainWindow
+	go func() {
+		if err := notice.Show(); err != nil && window != nil {
+			window.Update(func() {
+				w.message = "系统通知失败：" + err.Error()
+			})
+		}
+	}()
+}
+
+func (w *Workspace) openRestOverlay() {
+	if w.restOverlay != nil && !w.restOverlay.IsDestroyed() {
+		w.restOverlay.Close()
+	}
+	w.restOverlay = mygo.NewWindow(mygo.WindowOptions{
+		Title:           "TheSourceBox · 休息时间",
+		FullScreen:      true,
+		AlwaysOnTop:     true,
+		DisableClose:    true,
+		DisableMinimize: true,
+		DisableMaximize: true,
+		DisableMove:     true,
+		DisableResize:   true,
+		SkipTaskbar:     true,
+		BackgroundColor: "#111827",
+		Content:         ui.View(w.restView),
+	})
+}
+
+func (w *Workspace) restView(c *ui.Context) {
+	ui.Column(c).Fill().Center().Gap(24).Padding(24).Background(ui.RGB(17, 24, 39)).Children(func() {
+		ui.Text(c, "休息时间").FontSize(28).Bold().TextColor(ui.RGB(255, 255, 255))
+		ui.Text(c, formatTimerRemaining(w.timerRemaining)).FontSize(72).Bold().TextColor(ui.RGB(255, 255, 255))
+		ui.Text(c, "离开屏幕，活动一下身体").FontSize(16).TextColor(ui.RGB(209, 213, 219))
+		if ui.PrimaryButton(c, "结束休息，开始下一轮").Clicked() {
+			w.endBreakAndStartNext()
+		}
+	})
+}
+
+func (w *Workspace) closeRestOverlay() {
+	if w.restOverlay != nil && !w.restOverlay.IsDestroyed() {
+		w.restOverlay.Close()
+	}
+	w.restOverlay = nil
+}
+
+func parseTimerRule(remark string) (int, int, bool) {
+	values := make(map[string]int, 2)
+	for _, field := range strings.Split(remark, ";") {
+		key, value, ok := strings.Cut(field, ":")
+		if !ok {
+			continue
+		}
+		minutes, err := strconv.Atoi(strings.TrimSpace(value))
+		if err == nil {
+			values[strings.TrimSpace(key)] = minutes
+		}
+	}
+	workMinutes, breakMinutes := values["work"], values["break"]
+	if workMinutes < 1 || workMinutes > 240 || breakMinutes < 1 || breakMinutes > 240 {
+		return 0, 0, false
+	}
+	return workMinutes, breakMinutes, true
+}
+
+func formatTimerRemaining(remaining time.Duration) string {
+	seconds := int((remaining + time.Second - 1) / time.Second)
+	return fmt.Sprintf("%02d:%02d", seconds/60, seconds%60)
+}
+
+func phaseLabel(phase string) string {
+	if phase == "work" {
+		return "专注"
+	}
+	return "休息"
 }
 
 func (w *Workspace) createCommand() {

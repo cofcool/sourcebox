@@ -438,6 +438,39 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, habit.ID, habit.Category, habit.ActionID, habi
 	return nil
 }
 
+func (s *Store) SaveSourceboxAction(action SourceboxAction) error {
+	comments, err := json.Marshal(action.Comments)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO sourcebox_actions
+(id,name,icon,action_index,device,type,state,category,rating,comments_json,labels,refs,remark,start_at,end_at,
+duration,create_time,update_time)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+ON CONFLICT(id) DO UPDATE SET
+ name=excluded.name, icon=excluded.icon, action_index=excluded.action_index, device=excluded.device,
+ type=excluded.type, state=excluded.state, category=excluded.category, rating=excluded.rating,
+ comments_json=excluded.comments_json, labels=excluded.labels, refs=excluded.refs, remark=excluded.remark,
+ start_at=excluded.start_at, end_at=excluded.end_at, duration=excluded.duration,
+ update_time=excluded.update_time`,
+		action.ID, action.Name, action.Icon, action.Index, action.Device, action.Type, action.State,
+		action.Category, action.Rating, string(comments), action.Labels, action.Refs, action.Remark,
+		action.Start, action.End, action.Duration, action.CreateTime, action.UpdateTime)
+	return err
+}
+
+func (s *Store) SaveSourceboxChecklist(checklist SourceboxChecklist) error {
+	_, err := s.db.Exec(`INSERT INTO sourcebox_checklists
+(id,action_id,content,first_value,last_value,current_value,create_time,update_time)
+VALUES(?,?,?,?,?,?,?,?)
+ON CONFLICT(id) DO UPDATE SET
+ action_id=excluded.action_id, content=excluded.content, first_value=excluded.first_value,
+ last_value=excluded.last_value, current_value=excluded.current_value, update_time=excluded.update_time`,
+		checklist.ID, checklist.ActionID, checklist.Content, checklist.First, checklist.Last,
+		checklist.Current, checklist.CreateTime, checklist.UpdateTime)
+	return err
+}
+
 func (s *Store) SourceboxCounts() (SourceboxCounts, error) {
 	var counts SourceboxCounts
 	actions, err := s.effectiveSourceboxActionSummaries()

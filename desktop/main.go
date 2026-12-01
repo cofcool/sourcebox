@@ -26,7 +26,7 @@ func main() {
 	services := service.New(db)
 	workspace := desktop.NewWorkspace(services)
 	mygo.App.WhenReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{
+		window := mygo.NewWindow(mygo.WindowOptions{
 			Title:     "TheSourceBox",
 			Width:     1180,
 			Height:    780,
@@ -35,6 +35,7 @@ func main() {
 			StateKey:  "main",
 			Content:   ui.View(workspace.View),
 		})
+		workspace.SetMainWindow(window)
 
 		desktop.RegisterSystemIntegration()
 	})

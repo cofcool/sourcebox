@@ -43,6 +43,12 @@ data class ActionStatistics(
     val categoryOptions: List<String>
 )
 
+data class TimerDailyStatistic(
+    val date: String,
+    val workMinutes: Long,
+    val breakMinutes: Long
+)
+
 class ActionExportDatabase(context: Context) :
     SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
 
@@ -334,6 +340,24 @@ class ActionExportDatabase(context: Context) :
             .let { records ->
                 if (prefix == "habit") records.sortedWith(::compareHabitIndex) else records
             }
+
+    fun timerDailyStatistics(): List<TimerDailyStatistic> {
+        val totals = mutableMapOf<String, LongArray>()
+        effectiveActionExports().values
+            .filter { it.record.isTimerRule() }
+            .flatMap { export -> export.checklists }
+            .forEach { checklist ->
+                val date = checklist.createTime?.take(10)?.takeIf(String::isNotBlank) ?: return@forEach
+                val totalsForDay = totals.getOrPut(date) { longArrayOf(0, 0) }
+                when (checklist.content) {
+                    "work" -> totalsForDay[0] += checklist.current
+                    "break" -> totalsForDay[1] += checklist.current
+                }
+            }
+        return totals.map { (date, values) ->
+            TimerDailyStatistic(date, values[0], values[1])
+        }.sortedByDescending { it.date }
+    }
 
     fun allHabitExports(query: String = ""): List<ActionExport> =
         effectiveActionExports().values

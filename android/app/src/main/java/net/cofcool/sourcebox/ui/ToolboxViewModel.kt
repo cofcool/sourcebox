@@ -51,9 +51,14 @@ import net.cofcool.sourcebox.data.PhotoExport
 import net.cofcool.sourcebox.data.RecommendRecord
 import net.cofcool.sourcebox.data.ServerResponseException
 import net.cofcool.sourcebox.data.SourceboxApi
+import net.cofcool.sourcebox.data.TimerDailyStatistic
+import net.cofcool.sourcebox.data.TimerRuleSettings
 import net.cofcool.sourcebox.data.TodoRecord
 import net.cofcool.sourcebox.data.ToolInfo
 import net.cofcool.sourcebox.data.isHabitRequiredOnDate
+import net.cofcool.sourcebox.data.isTimerRule
+import net.cofcool.sourcebox.data.parseTimerRule
+import net.cofcool.sourcebox.data.timerRuleRemark
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -111,25 +116,18 @@ private data class ExportData(
 class ToolboxViewModel(application: Application) : AndroidViewModel(application) {
     private val api = SourceboxApi(application)
     private val actionDatabase = ActionExportDatabase(application)
-    private val timerPreferences = application.getSharedPreferences("pomodoro_timer", Context.MODE_PRIVATE)
     private val notificationManager =
         application.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private val syncMutex = Mutex()
     private val syncEngine = IncrementalSyncEngine()
     private var timerJob: Job? = null
     private var timerDeadlineElapsed = 0L
-    var timerState by mutableStateOf(
-        timerPreferences.getInt("work_minutes", 40).coerceIn(1, 240).let { workMinutes ->
-            val breakMinutes = timerPreferences.getInt("break_minutes", 5).coerceIn(1, 240)
-            PomodoroTimerState(
-                workMinutes = workMinutes,
-                breakMinutes = breakMinutes,
-                remainingSeconds = workMinutes * 60L
-            )
-        }
-    )
+    private var activeTimerRuleId: String? = null
+    var timerState by mutableStateOf(PomodoroTimerState())
         private set
-    var timerRecords by mutableStateOf<List<ActionRecord>>(emptyList())
+    var timerRules by mutableStateOf<List<ActionRecord>>(emptyList())
+        private set
+    var timerDailyStats by mutableStateOf<List<TimerDailyStatistic>>(emptyList())
         private set
     var lanShareUploadState by mutableStateOf(LanShareUploadState())
         private set
@@ -418,7 +416,12 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         recordChecklists = emptyList()
         recordHasNextPage = false
         savedRecord = null
-        timerRecords = emptyList()
+        timerRules = emptyList()
+        timerDailyStats = emptyList()
+        timerJob?.cancel()
+        timerJob = null
+        activeTimerRuleId = null
+        timerState = PomodoroTimerState()
         localActionCount = 0
         localNoteCount = 0
         lastActionSync = null
@@ -536,15 +539,85 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         message = "已下载 ${lanShareDownloadState.completedFiles.size} 个文件到 Downloads/Sourcebox"
     }
 
-    fun refreshTimerRecords() = perform {
-        timerRecords = withContext(Dispatchers.IO) {
-            actionDatabase.allActions("timer")
-        }
+    fun refreshTimerRules() = perform {
+        refreshTimerData()
     }
 
-    fun startPomodoro(workMinutes: Int, breakMinutes: Int) {
-        if (timerState.isRunning) return
+    fun prepareTimerRule(rule: ActionRecord?): Boolean {
+        val ruleId = rule?.id?.takeIf(String::isNotBlank)
+        if (timerState.isRunning || timerState.isPaused) {
+            if (ruleId == activeTimerRuleId) return true
+            message = "当前计时尚未结束，请先重置后再切换规则"
+            return false
+        }
+        val settings = parseTimerRule(rule?.remark) ?: TimerRuleSettings(40, 5)
+        activeTimerRuleId = ruleId
+        timerState = PomodoroTimerState(
+            workMinutes = settings.workMinutes,
+            breakMinutes = settings.breakMinutes,
+            remainingSeconds = settings.workMinutes * 60L
+        )
+        return true
+    }
+
+    fun saveTimerRule(
+        rule: ActionRecord,
+        name: String,
+        workMinutes: Int,
+        breakMinutes: Int,
+        onSaved: (ActionRecord) -> Unit = {}
+    ) = perform(
+        onSuccess = { (saved, isDirty) ->
+            refreshTimerData()
+            refreshPendingCount()
+            if (!timerState.isRunning && !timerState.isPaused) {
+                activeTimerRuleId = saved.id
+                timerState = PomodoroTimerState(
+                    workMinutes = workMinutes,
+                    breakMinutes = breakMinutes,
+                    remainingSeconds = workMinutes * 60L
+                )
+            }
+            message = if (isDirty) "计时规则已保存到本地，等待联网同步" else "计时规则已保存"
+            onSaved(saved)
+        }
+    ) {
+        require(name.isNotBlank()) { "规则名称不能为空" }
+        require(workMinutes in 1..240 && breakMinutes in 1..240) {
+            "专注和休息时长必须在 1 到 240 分钟之间"
+        }
+        val now = currentRecordDateTime()
+        val prepared = rule.copy(
+            id = rule.id.ifBlank { UUID.randomUUID().toString().replace("-", "") },
+            name = name.trim(),
+            type = "timer",
+            state = rule.state.ifBlank { "doing" },
+            remark = timerRuleRemark(TimerRuleSettings(workMinutes, breakMinutes)),
+            start = rule.start ?: now,
+            createTime = rule.createTime ?: now
+        )
+        val (saved, isDirty) = writeWithOfflineFallback(
+            offline = {
+                withContext(Dispatchers.IO) { actionDatabase.markActionDirty(prepared) }
+                prepared
+            }
+        )
+        saved to isDirty
+    }
+
+    fun startPomodoro(
+        rule: ActionRecord,
+        name: String,
+        workMinutes: Int,
+        breakMinutes: Int,
+        onRuleSaved: (ActionRecord) -> Unit = {}
+    ) {
+        if (busy || timerState.isRunning) return
         if (timerState.isPaused) {
+            if (rule.id != activeTimerRuleId) {
+                message = "当前暂停的计时属于其他规则"
+                return
+            }
             beginTimerCountdown(timerState.remainingSeconds)
             return
         }
@@ -552,18 +625,16 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
             message = "专注和休息时长必须在 1 到 240 分钟之间"
             return
         }
-        timerPreferences.edit()
-            .putInt("work_minutes", workMinutes)
-            .putInt("break_minutes", breakMinutes)
-            .apply()
-        timerState = timerState.copy(
-            workMinutes = workMinutes,
-            breakMinutes = breakMinutes,
-            isWorkPhase = true,
-            remainingSeconds = workMinutes * 60L,
-            isPaused = false
-        )
-        beginTimerCountdown(timerState.remainingSeconds)
+        saveTimerRule(rule, name, workMinutes, breakMinutes) { saved ->
+            activeTimerRuleId = saved.id
+            timerState = PomodoroTimerState(
+                workMinutes = workMinutes,
+                breakMinutes = breakMinutes,
+                remainingSeconds = workMinutes * 60L
+            )
+            beginTimerCountdown(timerState.remainingSeconds)
+            onRuleSaved(saved)
+        }
     }
 
     fun pausePomodoro() {
@@ -584,8 +655,14 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         if (current.isRunning || current.isPaused) {
             val targetSeconds = phaseDurationSeconds(current)
             val elapsedSeconds = (targetSeconds - current.remainingSeconds).coerceAtLeast(0)
-            if (elapsedSeconds > 0) {
-                saveTimerPhase(current.isWorkPhase, elapsedSeconds, "reset")
+            val ruleId = activeTimerRuleId
+            if (elapsedSeconds > 0 && !ruleId.isNullOrBlank()) {
+                saveTimerPhase(
+                    ruleId,
+                    current.isWorkPhase,
+                    elapsedSeconds,
+                    if (current.isWorkPhase) current.workMinutes else current.breakMinutes
+                )
             }
         }
         timerJob?.cancel()
@@ -619,7 +696,14 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
     private fun completeTimerPhase() {
         val finished = timerState
         val durationSeconds = phaseDurationSeconds(finished)
-        saveTimerPhase(finished.isWorkPhase, durationSeconds, "finish")
+        activeTimerRuleId?.let { ruleId ->
+            saveTimerPhase(
+                ruleId,
+                finished.isWorkPhase,
+                durationSeconds,
+                if (finished.isWorkPhase) finished.workMinutes else finished.breakMinutes
+            )
+        }
         if (finished.isWorkPhase) {
             notifyTimer("专注时间结束", "休息时间到了，请放松一下。")
             timerState = finished.copy(
@@ -644,47 +728,49 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
     private fun phaseDurationSeconds(state: PomodoroTimerState): Long =
         (if (state.isWorkPhase) state.workMinutes else state.breakMinutes) * 60L
 
-    private fun saveTimerPhase(isWorkPhase: Boolean, durationSeconds: Long, result: String) {
+    private fun saveTimerPhase(
+        ruleId: String,
+        isWorkPhase: Boolean,
+        durationSeconds: Long,
+        ruleMinutes: Int
+    ) {
         if (durationSeconds <= 0) return
         viewModelScope.launch {
             try {
-                val end = java.time.LocalDateTime.now()
-                val start = end.minusSeconds(durationSeconds)
-                val endText = end.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
-                val startText = start.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
-                val createdAt = currentRecordDateTime()
-                val phase = if (isWorkPhase) "workTime" else "breakTime"
-                val action = ActionRecord(
+                val checklist = ActionCheckList(
                     id = UUID.randomUUID().toString().replace("-", ""),
-                    name = "$phase-${System.currentTimeMillis() / 1000}",
-                    type = "timer",
-                    state = "done",
-                    start = startText,
-                    end = endText,
-                    duration = durationSeconds.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
-                    createTime = createdAt,
-                    remark = when {
-                        result == "reset" -> "reset"
-                        isWorkPhase -> "finish"
-                        else -> "break-finish"
-                    }
+                    actionId = ruleId,
+                    content = if (isWorkPhase) "work" else "break",
+                    first = 0,
+                    last = ruleMinutes,
+                    current = (durationSeconds / 60).toInt().coerceIn(0, ruleMinutes),
+                    createTime = currentRecordDateTime()
                 )
-                val (_, isDirty) = writeWithOfflineFallback(
+                val (_, isDirty) = writeRecordDetailWithOfflineFallback(
                     offline = {
-                        withContext(Dispatchers.IO) { actionDatabase.markActionDirty(action) }
-                        action
+                        withContext(Dispatchers.IO) {
+                            actionDatabase.markActionChecklistDirty(ruleId, checklist)
+                        }
+                        checklist
                     }
                 )
-                timerRecords = withContext(Dispatchers.IO) {
-                    actionDatabase.allActions("timer")
-                }
+                refreshTimerData()
                 localActionCount = withContext(Dispatchers.IO) { actionDatabase.actionCount() }
                 refreshPendingCount()
-                message = if (isDirty) "番茄阶段数据已保存到本地，等待联网同步" else "番茄阶段数据已保存并上传"
+                message = if (isDirty) "计时记录已保存到本地，等待联网同步" else "计时记录已保存并上传"
             } catch (error: Exception) {
-                message = "番茄阶段数据保存失败：${error.message ?: "未知错误"}"
+                message = "计时记录保存失败：${error.message ?: "未知错误"}"
             }
         }
+    }
+
+    private suspend fun refreshTimerData() {
+        val data = withContext(Dispatchers.IO) {
+            actionDatabase.allActions("timer").filter(ActionRecord::isTimerRule) to
+                actionDatabase.timerDailyStatistics()
+        }
+        timerRules = data.first
+        timerDailyStats = data.second
     }
 
     private fun createTimerNotificationChannel() {
@@ -862,7 +948,8 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
             lastTypeSync = actionDatabase.lastSyncedAt("types")
             pendingChangeCount = actionDatabase.pendingChangeCount()
             recordCategories = actionDatabase.actionCategories()
-            timerRecords = actionDatabase.allActions("timer")
+            timerRules = actionDatabase.allActions("timer").filter(ActionRecord::isTimerRule)
+            timerDailyStats = actionDatabase.timerDailyStatistics()
         }
         recommendedIds = withContext(Dispatchers.IO) {
             actionDatabase.recommendations().map { it.dataId }.toSet()

@@ -355,6 +355,31 @@ public class ActionService {
         });
     }
 
+    public Future<List<TimerDailyStatistic>> findTimerDailyStatistics() {
+        var query = QueryBuilder.builder()
+            .select("CAST(cl.create_time AS DATE) AS day")
+            .select("SUM(CASE WHEN cl.content='work' THEN COALESCE(cl.current, 0) ELSE 0 END) AS work_minutes")
+            .select("SUM(CASE WHEN cl.content='break' THEN COALESCE(cl.current, 0) ELSE 0 END) AS break_minutes")
+            .from("check_list cl")
+            .join("action_record ar ON ar.id=cl.action_id")
+            .and("ar.type=?", Type.timer.name())
+            .and("cl.content IN ('work', 'break')")
+            .groupBy("CAST(cl.create_time AS DATE)")
+            .orderBy("day DESC");
+
+        return checklistSqlRepository.execute(query).map(rows -> {
+            List<TimerDailyStatistic> statistics = new ArrayList<>();
+            for (Row row : rows) {
+                statistics.add(new TimerDailyStatistic(
+                    row.getLocalDate("DAY"),
+                    row.getLong("WORK_MINUTES"),
+                    row.getLong("BREAK_MINUTES")
+                ));
+            }
+            return statistics;
+        });
+    }
+
     public Future<List<RecordDateStatistic>> findRecordStatistics(Type t, String dateType, @Nullable String year,  @Nullable String state,  @Nullable String category) {
         var dt = switch (dateType) {
             case "month" -> "EXTRACT(month from end) AS dt";
@@ -939,6 +964,13 @@ public class ActionService {
         Long cnt,
         Long total
     ){}
+
+    public record TimerDailyStatistic(
+        @JsonFormat(pattern = "yyyy-MM-dd")
+        LocalDate day,
+        Long workMinutes,
+        Long breakMinutes
+    ) {}
 
     public record RecordDateStatistic(
         Integer date,

@@ -18,6 +18,7 @@ import net.cofcool.sourcebox.internal.api.entity.Habit;
 import net.cofcool.sourcebox.internal.api.entity.Note;
 import net.cofcool.sourcebox.internal.api.entity.RefType;
 import net.cofcool.sourcebox.logging.LoggerFactory;
+import net.cofcool.sourcebox.util.RepositoryUtil;
 import net.cofcool.sourcebox.util.SqlRepository;
 import net.cofcool.sourcebox.util.Utils;
 import org.junit.jupiter.api.Assertions;
@@ -374,6 +375,52 @@ class ActionServiceTest extends BaseTest {
             .onComplete(testContext.succeeding(r -> testContext.verify(() -> {
                 System.out.println(r);
                 Assertions.assertFalse(r.isEmpty());
+                testContext.completeNow();
+            })));
+    }
+
+    @Test
+    void timerStatisticsAggregateChecklistWorkAndBreakByDay(VertxTestContext testContext) {
+        var now = LocalDateTime.now().withNano(0);
+        var timer = new ActionRecord(
+            "timer statistics test",
+            null,
+            null,
+            "test",
+            Type.timer.name(),
+            null,
+            "todo",
+            now,
+            null,
+            null,
+            null,
+            List.of(),
+            null,
+            null,
+            now
+        );
+        RepositoryUtil.getRepository(ActionRecord.class).save(timer)
+            .compose(saved -> actionService.saveCheckList(
+                saved.id(),
+                CheckList.builder().content("work").first(0).last(40).current(17).createTime(now).build(),
+                false
+            ).compose(work -> actionService.saveCheckList(
+                saved.id(),
+                CheckList.builder().content("break").first(0).last(5).current(3).createTime(now).build(),
+                false
+            )).compose(breakTime -> actionService.saveCheckList(
+                saved.id(),
+                CheckList.builder().content("other").first(0).last(100).current(99).createTime(now).build(),
+                false
+            )))
+            .compose(ignored -> actionService.findTimerDailyStatistics())
+            .onComplete(testContext.succeeding(statistics -> testContext.verify(() -> {
+                var today = statistics.stream()
+                    .filter(statistic -> statistic.day().equals(now.toLocalDate()))
+                    .findFirst()
+                    .orElseThrow();
+                Assertions.assertEquals(17, today.workMinutes());
+                Assertions.assertEquals(3, today.breakMinutes());
                 testContext.completeNow();
             })));
     }

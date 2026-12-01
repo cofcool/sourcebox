@@ -161,9 +161,11 @@ import net.cofcool.sourcebox.data.NoteRecord
 import net.cofcool.sourcebox.data.PhotoAlbum
 import net.cofcool.sourcebox.data.PhotoBackupConfig
 import net.cofcool.sourcebox.data.PhotoRecord
+import net.cofcool.sourcebox.data.TimerRuleSettings
 import net.cofcool.sourcebox.data.TodoRecord
 import net.cofcool.sourcebox.data.ToolInfo
 import net.cofcool.sourcebox.data.isHabitRequiredOnDate
+import net.cofcool.sourcebox.data.parseTimerRule
 import net.cofcool.sourcebox.ui.ToolboxViewModel
 import okio.Path.Companion.toOkioPath
 import java.io.IOException
@@ -241,6 +243,8 @@ private fun SourceboxApp(
     var showShareTargetDialog by remember { mutableStateOf(false) }
     var selectedTool by remember { mutableStateOf<ToolInfo?>(null) }
     var selectedRecord by remember { mutableStateOf<ActionRecord?>(null) }
+    var selectedTimerRule by remember { mutableStateOf<ActionRecord?>(null) }
+    var isTimerRuleDetail by remember { mutableStateOf(false) }
     var selectedTodo by remember { mutableStateOf<TodoRecord?>(null) }
     var selectedHabit by remember { mutableStateOf<ActionRecord?>(null) }
     var selectedPhotoAlbum by remember { mutableStateOf<PhotoAlbum?>(null) }
@@ -302,6 +306,12 @@ private fun SourceboxApp(
             "habit-create" -> "habits"
             "todo-detail" -> todoReturnPage
             "todo-create" -> "todos"
+            "timer" -> if (isTimerRuleDetail) {
+                isTimerRuleDetail = false
+                "timer"
+            } else {
+                "more"
+            }
             "crash-logs" -> "settings"
             in moreToolPages -> "more"
             else -> "tools"
@@ -355,7 +365,11 @@ private fun SourceboxApp(
                                 "photos" -> selectedPhotoAlbum?.name ?: "照片"
                                 "photo-detail" -> "照片详情"
                                 "photo-backup" -> "照片自动备份"
-                                "timer" -> "番茄钟"
+                                "timer" -> if (isTimerRuleDetail) {
+                                    selectedTimerRule?.name?.ifBlank { "新增计时规则" } ?: "新增计时规则"
+                                } else {
+                                    "番茄钟"
+                                }
                                 "files" -> "文件工具"
                                 "files-text-editor" -> "文本编辑"
                                 "files-download" -> "下载共享文件"
@@ -407,6 +421,17 @@ private fun SourceboxApp(
                             "files" -> IconButton(onClick = { page = "files-text-editor" }) {
                                 Icon(Icons.Default.Edit, contentDescription = "文本编辑")
                             }
+                            "timer" -> if (!isTimerRuleDetail) {
+                                IconButton(onClick = {
+                                    val rule = ActionRecord(name = "", type = "timer")
+                                    if (vm.prepareTimerRule(rule)) {
+                                        selectedTimerRule = rule
+                                        isTimerRuleDetail = true
+                                    }
+                                }) {
+                                    Icon(Icons.Default.Add, contentDescription = "添加计时规则")
+                                }
+                            }
                             "todos" -> {
                                 IconButton(onClick = { showCompletedTodos = !showCompletedTodos }) {
                                     Icon(
@@ -448,7 +473,7 @@ private fun SourceboxApp(
                 if (page !in setOf(
                         "record-detail", "record-create", "habit-detail", "habit-create",
                         "todo-detail", "todo-create", "files-text-editor", "photo-detail"
-                    )
+                    ) && !(page == "timer" && isTimerRuleDetail)
                 ) {
                     NavigationBar {
                         pages.forEach { (destination, label) ->
@@ -514,7 +539,8 @@ private fun SourceboxApp(
                                 page = "habit-detail"
                             }
                             "timer" -> {
-                                vm.refreshTimerRecords()
+                                isTimerRuleDetail = false
+                                vm.refreshTimerRules()
                                 page = "timer"
                             }
                             "book" -> {
@@ -528,7 +554,7 @@ private fun SourceboxApp(
                     vm = vm,
                     modifier = Modifier.padding(padding),
                     onNotes = { page = "notes"; vm.refreshNotes() },
-                    onTimer = { page = "timer"; vm.refreshTimerRecords() },
+                    onTimer = { isTimerRuleDetail = false; page = "timer"; vm.refreshTimerRules() },
                     onFiles = { page = "files" },
                     onBooks = { page = "books"; vm.refreshBooks() },
                     onPhotos = { page = "photos" },
@@ -710,11 +736,28 @@ private fun SourceboxApp(
                     )
                 }
                 "notes" -> NotesScreen(vm, Modifier.padding(padding))
-                "timer" -> TimerScreen(
-                    vm = vm,
-                    modifier = Modifier.padding(padding),
-                    onRequestNotificationPermission = requestNotificationPermission
-                )
+                "timer" -> if (isTimerRuleDetail) {
+                    selectedTimerRule?.let { rule ->
+                        TimerScreen(
+                            vm = vm,
+                            rule = rule,
+                            modifier = Modifier.padding(padding),
+                            onRequestNotificationPermission = requestNotificationPermission,
+                            onRuleSaved = { selectedTimerRule = it }
+                        )
+                    }
+                } else {
+                    TimerRulesScreen(
+                        vm = vm,
+                        modifier = Modifier.padding(padding),
+                        onSelectRule = { rule ->
+                            if (vm.prepareTimerRule(rule)) {
+                                selectedTimerRule = rule
+                                isTimerRuleDetail = true
+                            }
+                        }
+                    )
+                }
                 "files" -> FilesScreen(
                     modifier = Modifier.padding(padding),
                     vm = vm,
@@ -4136,33 +4179,70 @@ private fun NotesScreen(vm: ToolboxViewModel, modifier: Modifier) {
 }
 
 @Composable
-private fun TimerScreen(
+private fun TimerRulesScreen(
     vm: ToolboxViewModel,
     modifier: Modifier,
-    onRequestNotificationPermission: () -> Unit
+    onSelectRule: (ActionRecord) -> Unit
 ) {
-    val timer = vm.timerState
-    var workInput by remember(timer.workMinutes) { mutableStateOf(timer.workMinutes.toString()) }
-    var breakInput by remember(timer.breakMinutes) { mutableStateOf(timer.breakMinutes.toString()) }
-
     LaunchedEffect(Unit) {
-        vm.refreshTimerRecords()
+        vm.refreshTimerRules()
     }
 
-    val focusRecords = vm.timerRecords.filter { it.name.startsWith("workTime-") }
-    val dailyFocusStats = focusRecords
-        .groupBy { it.end?.take(10) ?: it.start?.take(10) ?: "日期未知" }
-        .map { (date, records) ->
-            Triple(date, records.sumOf { it.duration ?: 0 }, records.size)
+    if (vm.timerRules.isEmpty()) {
+        Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("暂无计时规则，点击右上角添加")
         }
-        .sortedByDescending { it.first }
-    val totalFocusSeconds = focusRecords.sumOf { it.duration ?: 0 }
+    } else {
+        Column(
+            modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            vm.timerRules.forEach { rule ->
+                Card(
+                    Modifier.fillMaxWidth().clickable { onSelectRule(rule) }
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(rule.name, style = MaterialTheme.typography.titleMedium)
+                        Text(rule.remark.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimerScreen(
+    vm: ToolboxViewModel,
+    rule: ActionRecord,
+    modifier: Modifier,
+    onRequestNotificationPermission: () -> Unit,
+    onRuleSaved: (ActionRecord) -> Unit
+) {
+    val timer = vm.timerState
+    val initialSettings = remember(rule) {
+        parseTimerRule(rule.remark) ?: TimerRuleSettings(timer.workMinutes, timer.breakMinutes)
+    }
+    var name by remember(rule) { mutableStateOf(rule.name) }
+    var workInput by remember(rule) { mutableStateOf(initialSettings.workMinutes.toString()) }
+    var breakInput by remember(rule) { mutableStateOf(initialSettings.breakMinutes.toString()) }
 
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("规则名称") },
+            enabled = !timer.isRunning && !timer.isPaused,
+            singleLine = true
+        )
         Text(
             when {
                 timer.isPaused -> if (timer.isWorkPhase) "专注已暂停" else "休息已暂停"
@@ -4205,30 +4285,56 @@ private fun TimerScreen(
                     } else {
                         onRequestNotificationPermission()
                         vm.startPomodoro(
-                            workInput.toIntOrNull() ?: 0,
-                            breakInput.toIntOrNull() ?: 0
+                            rule = rule,
+                            name = name,
+                            workMinutes = workInput.toIntOrNull() ?: 0,
+                            breakMinutes = breakInput.toIntOrNull() ?: 0,
+                            onRuleSaved = onRuleSaved
                         )
                     }
                 },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                enabled = !vm.busy
             ) {
                 Text(if (timer.isRunning) "暂停" else if (timer.isPaused) "继续" else "开始")
             }
-            OutlinedButton(onClick = vm::resetPomodoro, modifier = Modifier.weight(1f)) {
+            OutlinedButton(
+                onClick = vm::resetPomodoro,
+                modifier = Modifier.weight(1f),
+                enabled = timer.isRunning || timer.isPaused
+            ) {
                 Text("重置")
             }
         }
-        Text("已完成 ${timer.completedCycles} 个周期 · 累计专注 ${formatTimerDuration(totalFocusSeconds.toLong())}")
+        OutlinedButton(
+            onClick = {
+                vm.saveTimerRule(
+                    rule,
+                    name,
+                    workInput.toIntOrNull() ?: 0,
+                    breakInput.toIntOrNull() ?: 0,
+                    onRuleSaved
+                )
+            },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !vm.busy && !timer.isRunning && !timer.isPaused
+        ) {
+            Text("保存规则")
+        }
+        Text("已完成 ${timer.completedCycles} 个周期")
 
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("每日专注统计", style = MaterialTheme.typography.titleMedium)
-            if (dailyFocusStats.isEmpty()) {
-                Text("暂无专注记录", style = MaterialTheme.typography.bodySmall)
+            Text("每日专注与休息统计", style = MaterialTheme.typography.titleMedium)
+            if (vm.timerDailyStats.isEmpty()) {
+                Text("暂无计时记录", style = MaterialTheme.typography.bodySmall)
             } else {
-                dailyFocusStats.forEach { (date, duration, count) ->
+                vm.timerDailyStats.forEach { statistic ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(date, modifier = Modifier.weight(1f))
-                        Text("${formatTimerDuration(duration.toLong())} · $count 次")
+                        Text(statistic.date, modifier = Modifier.weight(1f))
+                        Text(
+                            "专注 ${formatTimerMinutes(statistic.workMinutes)} · " +
+                                "休息 ${formatTimerMinutes(statistic.breakMinutes)}"
+                        )
                     }
                 }
             }
@@ -4236,13 +4342,8 @@ private fun TimerScreen(
     }
 }
 
-private fun formatTimerDuration(seconds: Long): String {
-    val hours = seconds / 3600
-    val minutes = (seconds % 3600) / 60
-    val remainingSeconds = seconds % 60
-    return if (hours > 0) "%d:%02d:%02d".format(hours, minutes, remainingSeconds)
-    else "%d:%02d".format(minutes, remainingSeconds)
-}
+private fun formatTimerMinutes(minutes: Long): String =
+    if (minutes >= 60) "${minutes / 60}小时${minutes % 60}分钟" else "$minutes 分钟"
 
 @Composable
 private fun FilesTextEditorScreen(

@@ -89,6 +89,7 @@ public class ActionIndex {
             r.queryParams().get("state"),
             r.queryParams().get("category")
         ));
+        router.get("/statistics/timer").respond(r -> actionService.findTimerDailyStatistics());
 
         router.get("/:actionId").respond(r -> actionService.find(r.pathParam("actionId")));
 

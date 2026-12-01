@@ -2,12 +2,15 @@ package net.cofcool.sourcebox
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.app.WallpaperManager
+import android.widget.Toast
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -73,6 +76,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Unarchive
+import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -348,7 +352,7 @@ private fun SourceboxApp(
                                 "habit-detail" -> "习惯详情"
                                 "habit-create" -> "添加习惯"
                                 "books" -> "书籍记录"
-                                "photos" -> "照片"
+                                "photos" -> selectedPhotoAlbum?.name ?: "照片"
                                 "photo-detail" -> "照片详情"
                                 "photo-backup" -> "照片自动备份"
                                 "timer" -> "番茄钟"
@@ -542,7 +546,6 @@ private fun SourceboxApp(
                     vm = vm,
                     modifier = Modifier.padding(padding),
                     initialAlbum = selectedPhotoAlbum,
-                    onCloseAlbum = { selectedPhotoAlbum = null },
                     onOpenAlbum = { selectedPhotoAlbum = it },
                     onOpenPhoto = { album, photo ->
                         selectedPhotoAlbum = album
@@ -1189,7 +1192,6 @@ private fun PhotosScreen(
     vm: ToolboxViewModel,
     modifier: Modifier,
     initialAlbum: PhotoAlbum?,
-    onCloseAlbum: () -> Unit,
     onOpenAlbum: (PhotoAlbum) -> Unit,
     onOpenPhoto: (PhotoAlbum, PhotoRecord) -> Unit
 ) {
@@ -1244,23 +1246,6 @@ private fun PhotosScreen(
                 }
             }
         } else {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(selectedAlbum!!.name, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                OutlinedButton(onClick = {
-                    scope.launch {
-                        try {
-                            vm.scanPhotoAlbum(selectedAlbum!!.id)
-                            photos = vm.photoAlbumPhotos(selectedAlbum!!.id)
-                        } catch (e: Exception) { error = e.message }
-                    }
-                }) { Text("扫描") }
-                Spacer(Modifier.width(8.dp))
-                TextButton(onClick = {
-                    selectedAlbum = null
-                    photos = emptyList()
-                    onCloseAlbum()
-                }) { Text("返回") }
-            }
             if (photos.isEmpty()) {
                 EmptyState("相册中暂无照片")
             } else {
@@ -1647,6 +1632,37 @@ private fun PhotoDetailScreen(
                 }) {
                     Icon(Icons.Default.Share, contentDescription = "分享",
                         tint = Color.White)
+                }
+                Spacer(Modifier.width(32.dp))
+                IconButton(onClick = {
+                    scope.launch {
+                        try {
+                            vm.downloadPhoto(photo)
+                            Toast.makeText(context, "照片已下载到 Pictures/Sourcebox", Toast.LENGTH_SHORT).show()
+                        } catch (e: Exception) {
+                            Toast.makeText(context, "下载失败：${e.message}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }) {
+                    Icon(Icons.Default.Download, contentDescription = "下载照片", tint = Color.White)
+                }
+                Spacer(Modifier.width(32.dp))
+                IconButton(onClick = {
+                    scope.launch {
+                        try {
+                            val uri = vm.downloadPhoto(photo)
+                            val wallpaperIntent = Intent(WallpaperManager.ACTION_CROP_AND_SET_WALLPAPER).apply {
+                                setDataAndType(uri, photo.mimeType ?: "image/*")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                clipData = ClipData.newUri(context.contentResolver, photo.fileName, uri)
+                            }
+                            context.startActivity(wallpaperIntent)
+                        } catch (e: Exception) {
+                            Toast.makeText(context, "无法设置壁纸：${e.message}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }) {
+                    Icon(Icons.Default.Wallpaper, contentDescription = "设置为壁纸", tint = Color.White)
                 }
                 Spacer(Modifier.width(32.dp))
                 IconButton(onClick = {

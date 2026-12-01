@@ -849,6 +849,75 @@ class SourceboxApi(context: Context) {
     fun photoThumbnailUrl(photoId: String): String =
         "${baseUrl()}/photo/photos/${Uri.encode(photoId)}/thumbnail"
 
+    suspend fun downloadPhoto(
+        context: Context,
+        photoId: String,
+        fileName: String,
+        mimeType: String?
+    ): Uri = withContext(Dispatchers.IO) {
+        val base = baseUrl()
+        if (base.isBlank()) throw IOException("请先在设置中配置后端根地址")
+        val path = "/photo/photos/${Uri.encode(photoId)}/content"
+        val builder = Request.Builder()
+            .url("$base$path")
+            .header("Accept", mimeType ?: "image/*")
+            .get()
+        val user = username()
+        if (user.isNotBlank()) {
+            builder.header("Authorization", Credentials.basic(user, password()))
+        }
+
+        client.newBuilder()
+            .readTimeout(30, TimeUnit.MINUTES)
+            .callTimeout(30, TimeUnit.MINUTES)
+            .build()
+            .newCall(builder.build())
+            .execute()
+            .use { response ->
+                if (!response.isSuccessful) {
+                    val message = response.body.string()
+                    recordApiFailure("GET", path, response.code, message)
+                    throw IOException("下载照片失败：HTTP ${response.code} ${message.take(300)}")
+                }
+
+                val safeName = fileName.substringAfterLast('/').substringAfterLast('\\')
+                    .ifBlank { "photo-$photoId.jpg" }
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mimeType ?: "image/jpeg")
+                    put(
+                        MediaStore.MediaColumns.RELATIVE_PATH,
+                        "${Environment.DIRECTORY_PICTURES}/Sourcebox"
+                    )
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val destination = resolver.insert(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    values
+                ) ?: throw IOException("无法在 Pictures/Sourcebox 创建照片")
+                try {
+                    val output = resolver.openOutputStream(destination, "w")
+                        ?: throw IOException("无法写入照片")
+                    response.body.byteStream().use { input ->
+                        output.use(input::copyTo)
+                    }
+                    resolver.update(
+                        destination,
+                        ContentValues().apply {
+                            put(MediaStore.MediaColumns.IS_PENDING, 0)
+                        },
+                        null,
+                        null
+                    )
+                    destination
+                } catch (error: Exception) {
+                    resolver.delete(destination, null, null)
+                    throw error
+                }
+            }
+    }
+
     suspend fun uploadTextFile(fileName: String, content: String): String =
         withContext(Dispatchers.IO) {
             val base = baseUrl()

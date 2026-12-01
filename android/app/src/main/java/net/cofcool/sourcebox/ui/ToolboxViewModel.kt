@@ -263,6 +263,14 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
 
     fun photoContentUrl(photoId: String): String = api.photoContentUrl(photoId)
 
+    suspend fun downloadPhoto(photo: PhotoRecord): Uri =
+        api.downloadPhoto(
+            getApplication(),
+            photo.id,
+            photo.fileName,
+            photo.mimeType
+        )
+
     fun photoBackupConfigs(): List<PhotoBackupConfig> = api.photoBackupConfigs()
 
     fun savePhotoBackupConfigs(configs: List<PhotoBackupConfig>) {

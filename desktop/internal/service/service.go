@@ -17,6 +17,7 @@ import (
 type Services struct {
 	store    *store.Store
 	mu       sync.RWMutex
+	syncMu   sync.Mutex
 	client   *http.Client
 	baseURL  string
 	token    string // intentionally memory-only; use OS keychain before production

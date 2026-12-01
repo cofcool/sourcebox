@@ -3,20 +3,52 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/example/thesourcebox-desktop/internal/store"
 )
 
 func (s *Services) SyncSourceboxData() (store.SourceboxCounts, error) {
+	return s.syncSourceboxData(false)
+}
+
+func (s *Services) FullSyncSourceboxData() (store.SourceboxCounts, error) {
+	return s.syncSourceboxData(true)
+}
+
+func (s *Services) syncSourceboxData(forceFull bool) (store.SourceboxCounts, error) {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+
+	pending, err := s.store.SourceboxPendingChanges()
+	if err != nil {
+		return store.SourceboxCounts{}, fmt.Errorf("read pending Sourcebox changes: %w", err)
+	}
+	for _, change := range pending {
+		if err := s.pushSourceboxChange(change); err != nil {
+			return store.SourceboxCounts{}, fmt.Errorf(
+				"push Sourcebox change %d (%s/%s): %w",
+				change.ID, change.Entity, change.Operation, err,
+			)
+		}
+		if err := s.store.CompleteSourceboxChange(change); err != nil {
+			return store.SourceboxCounts{}, fmt.Errorf("complete Sourcebox change %d: %w", change.ID, err)
+		}
+	}
+
+	cursors := map[string]string{}
+	if !forceFull {
+		cursors, err = s.store.SourceboxSyncCursors()
+		if err != nil {
+			return store.SourceboxCounts{}, fmt.Errorf("read Sourcebox sync cursors: %w", err)
+		}
+	}
 	var snapshot store.SourceboxSnapshot
-	if err := s.getBackendJSON("/action/exportAll", &snapshot.Actions); err != nil {
+	if err := s.getBackendJSON(exportPath("/action/exportAll", cursors["actions"]), &snapshot.Actions); err != nil {
 		return store.SourceboxCounts{}, err
 	}
-	if err := s.getBackendJSON("/note/exportAll", &snapshot.Notes); err != nil {
-		return store.SourceboxCounts{}, err
-	}
-	if err := s.getBackendJSON("/cmd/exportAll", &snapshot.Commands); err != nil {
+	if err := s.getBackendJSON(exportPath("/cmd/exportAll", cursors["commands"]), &snapshot.Commands); err != nil {
 		return store.SourceboxCounts{}, err
 	}
 
@@ -31,7 +63,10 @@ func (s *Services) SyncSourceboxData() (store.SourceboxCounts, error) {
 	snapshot.ActionTypeState = actionTypes.States
 
 	var recommendationResponse json.RawMessage
-	if err := s.getBackendJSON("/action/recommend", &recommendationResponse); err != nil {
+	if err := s.getBackendJSON(
+		exportPath("/action/recommend", cursors["recommendations"]),
+		&recommendationResponse,
+	); err != nil {
 		return store.SourceboxCounts{}, err
 	}
 	recommendations, err := decodeRecommendations(recommendationResponse)
@@ -39,13 +74,130 @@ func (s *Services) SyncSourceboxData() (store.SourceboxCounts, error) {
 		return store.SourceboxCounts{}, fmt.Errorf("decode /action/recommend response: %w", err)
 	}
 	snapshot.Recommendations = recommendations
-	if err := s.getBackendJSON("/photo/exportAll", &snapshot.Photos); err != nil {
+	if err := s.getBackendJSON(exportPath("/photo/exportAll", cursors["photos"]), &snapshot.Photos); err != nil {
 		return store.SourceboxCounts{}, err
 	}
-	if err := s.store.SaveSourceboxSnapshot(snapshot); err != nil {
+
+	nextCursors := map[string]string{
+		"actions":  maxSyncCursor(cursors["actions"], actionUpdateTimes(snapshot.Actions)...),
+		"commands": maxSyncCursor(cursors["commands"], commandUpdateTimes(snapshot.Commands)...),
+		"recommendations": maxSyncCursor(
+			cursors["recommendations"], recommendationUpdateTimes(snapshot.Recommendations)...,
+		),
+		"photos": maxSyncCursor(cursors["photos"], photoUpdateTimes(snapshot.Photos)...),
+		"types":  maxSyncCursor(cursors["types"], actionTypeCreateTimes(snapshot.ActionTypes)...),
+	}
+	fullDatasets := map[string]bool{
+		"actions":         forceFull || cursors["actions"] == "",
+		"commands":        forceFull || cursors["commands"] == "",
+		"recommendations": forceFull || cursors["recommendations"] == "",
+		"photos":          forceFull || cursors["photos"] == "",
+	}
+	if err := s.store.ApplySourceboxSnapshot(snapshot, nextCursors, fullDatasets, forceFull); err != nil {
 		return store.SourceboxCounts{}, fmt.Errorf("save synchronized data: %w", err)
 	}
 	return s.store.SourceboxCounts()
+}
+
+func (s *Services) pushSourceboxChange(change store.SourceboxPendingChange) error {
+	var method, path, body string
+	switch change.Entity + "/" + change.Operation {
+	case "action/save":
+		if change.Action == nil {
+			return fmt.Errorf("pending action save %d is missing action fields", change.ID)
+		}
+		encoded, err := json.Marshal(change.Action)
+		if err != nil {
+			return fmt.Errorf("encode action: %w", err)
+		}
+		method, path, body = "POST", "/action", string(encoded)
+	case "action/delete":
+		method, path = "DELETE", "/action/"+url.PathEscape(change.EntityID)
+	default:
+		return fmt.Errorf("unsupported pending operation %s/%s", change.Entity, change.Operation)
+	}
+	response, err := s.requestBackend(method, path, body, 32<<20)
+	if err != nil {
+		return err
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return backendResponseError(path, response.StatusCode, response.Body)
+	}
+	return nil
+}
+
+func exportPath(path, updateTime string) string {
+	if updateTime == "" {
+		return path
+	}
+	query := url.Values{}
+	query.Set("updateTime", updateTime)
+	return path + "?" + query.Encode()
+}
+
+func maxSyncCursor(previous string, updates ...*string) string {
+	latest := previous
+	for _, update := range updates {
+		if update != nil && *update > latest {
+			latest = *update
+		}
+	}
+	return latest
+}
+
+func actionUpdateTimes(actions []store.SourceboxExport) []*string {
+	var updates []*string
+	for _, action := range actions {
+		updates = append(updates, action.Record.UpdateTime)
+		for _, comment := range action.Comments {
+			updates = append(updates, comment.UpdateTime)
+		}
+		for _, checklist := range action.Checklists {
+			updates = append(updates, checklist.UpdateTime)
+		}
+		if action.Habit != nil {
+			updates = append(updates, action.Habit.UpdateTime)
+		}
+	}
+	return updates
+}
+
+func commandUpdateTimes(commands []store.SourceboxCommand) []*string {
+	updates := make([]*string, 0, len(commands))
+	for _, command := range commands {
+		updates = append(updates, command.UpdateTime)
+	}
+	return updates
+}
+
+func recommendationUpdateTimes(recommendations []store.SourceboxRecommendation) []*string {
+	updates := make([]*string, 0, len(recommendations))
+	for _, recommendation := range recommendations {
+		updates = append(updates, recommendation.UpdateTime)
+	}
+	return updates
+}
+
+func photoUpdateTimes(photos store.SourceboxPhotoExport) []*string {
+	updates := make([]*string, 0, len(photos.Albums)+len(photos.Photos)+len(photos.SmartAlbums))
+	for _, album := range photos.Albums {
+		updates = append(updates, album.UpdateTime)
+	}
+	for _, photo := range photos.Photos {
+		updates = append(updates, photo.UpdateTime)
+	}
+	for _, album := range photos.SmartAlbums {
+		updates = append(updates, album.UpdateTime)
+	}
+	return updates
+}
+
+func actionTypeCreateTimes(actionTypes []store.SourceboxActionType) []*string {
+	updates := make([]*string, 0, len(actionTypes))
+	for _, actionType := range actionTypes {
+		updates = append(updates, actionType.CreateTime)
+	}
+	return updates
 }
 
 func decodeRecommendations(data []byte) ([]store.SourceboxRecommendation, error) {
@@ -156,14 +308,18 @@ func (s *Services) getBackendJSON(path string, target any) error {
 		return fmt.Errorf("request %s: %w", path, err)
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		body := strings.TrimSpace(response.Body)
-		if len(body) > 300 {
-			body = body[:300] + "..."
-		}
-		return fmt.Errorf("request %s returned HTTP %d: %s", path, response.StatusCode, body)
+		return backendResponseError(path, response.StatusCode, response.Body)
 	}
 	if err := json.Unmarshal([]byte(response.Body), target); err != nil {
 		return fmt.Errorf("decode %s response: %w", path, err)
 	}
 	return nil
+}
+
+func backendResponseError(path string, statusCode int, responseBody string) error {
+	body := strings.TrimSpace(responseBody)
+	if len(body) > 300 {
+		body = body[:300] + "..."
+	}
+	return fmt.Errorf("request %s returned HTTP %d: %s", path, statusCode, body)
 }

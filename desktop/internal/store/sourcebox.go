@@ -62,6 +62,7 @@ type SourceboxActionComment struct {
 	ActionID   string  `json:"actionId"`
 	Content    string  `json:"content"`
 	CreateTime *string `json:"createTime"`
+	UpdateTime *string `json:"updateTime"`
 }
 
 type SourceboxChecklist struct {
@@ -228,30 +229,56 @@ type SourceboxPhotoSummary struct {
 }
 
 func (s *Store) SaveSourceboxSnapshot(snapshot SourceboxSnapshot) error {
+	return s.ApplySourceboxSnapshot(snapshot, nil, nil, true)
+}
+
+func (s *Store) ApplySourceboxSnapshot(
+	snapshot SourceboxSnapshot,
+	syncedAt map[string]string,
+	fullDatasets map[string]bool,
+	forceFull bool,
+) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 
-	tables := []string{
-		"sourcebox_actions", "sourcebox_action_comments", "sourcebox_checklists",
-		"sourcebox_habits", "sourcebox_notes", "sourcebox_action_types",
-		"sourcebox_recommendations", "sourcebox_photo_albums", "sourcebox_photos",
-		"sourcebox_smart_albums",
-	}
-	for _, table := range tables {
-		if table == "sourcebox_notes" && snapshot.Notes == nil {
-			continue
-		}
-		if _, err := tx.Exec("DELETE FROM " + table); err != nil {
-			return err
+	if forceFull || fullDatasets["actions"] {
+		for _, table := range []string{
+			"sourcebox_actions", "sourcebox_action_comments", "sourcebox_checklists", "sourcebox_habits",
+		} {
+			if _, err := tx.Exec("DELETE FROM " + table); err != nil {
+				return err
+			}
 		}
 	}
-	if snapshot.Commands != nil {
+	if forceFull || fullDatasets["commands"] {
 		if _, err := tx.Exec(`DELETE FROM sourcebox_commands`); err != nil {
 			return err
 		}
+	}
+	if forceFull || fullDatasets["recommendations"] {
+		if _, err := tx.Exec(`DELETE FROM sourcebox_recommendations`); err != nil {
+			return err
+		}
+	}
+	if forceFull || fullDatasets["photos"] {
+		for _, table := range []string{
+			"sourcebox_photo_albums", "sourcebox_photos", "sourcebox_smart_albums",
+		} {
+			if _, err := tx.Exec("DELETE FROM " + table); err != nil {
+				return err
+			}
+		}
+	}
+	if snapshot.Notes != nil {
+		if _, err := tx.Exec(`DELETE FROM sourcebox_notes`); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM sourcebox_action_types`); err != nil {
+		return err
 	}
 	for _, exported := range snapshot.Actions {
 		if err := insertAction(tx, exported); err != nil {
@@ -274,7 +301,9 @@ func (s *Store) SaveSourceboxSnapshot(snapshot SourceboxSnapshot) error {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO sourcebox_commands
-(id,cmd,alias,tags_json,remark,frequency,create_time,update_time) VALUES(?,?,?,?,?,?,?,?)`,
+(id,cmd,alias,tags_json,remark,frequency,create_time,update_time) VALUES(?,?,?,?,?,?,?,?)
+ON CONFLICT(id) DO UPDATE SET cmd=excluded.cmd,alias=excluded.alias,tags_json=excluded.tags_json,
+remark=excluded.remark,frequency=excluded.frequency,create_time=excluded.create_time,update_time=excluded.update_time`,
 			command.ID, command.Cmd, command.Alias, string(tagsJSON), command.Remark,
 			command.Frequency, command.CreateTime, command.UpdateTime); err != nil {
 			return err
@@ -288,7 +317,10 @@ func (s *Store) SaveSourceboxSnapshot(snapshot SourceboxSnapshot) error {
 	}
 	for _, recommendation := range snapshot.Recommendations {
 		if _, err := tx.Exec(`INSERT INTO sourcebox_recommendations(id,data_id,table_name,create_time,update_time)
-VALUES(?,?,?,?,?)`, recommendation.ID, recommendation.DataID, recommendation.Table,
+VALUES(?,?,?,?,?)
+ON CONFLICT(id) DO UPDATE SET data_id=excluded.data_id,table_name=excluded.table_name,
+create_time=excluded.create_time,update_time=excluded.update_time`,
+			recommendation.ID, recommendation.DataID, recommendation.Table,
 			recommendation.CreateTime, recommendation.UpdateTime); err != nil {
 			return err
 		}
@@ -300,7 +332,11 @@ ON CONFLICT(key) DO UPDATE SET value=excluded.value`, snapshot.ActionTypeState);
 	for _, album := range snapshot.Photos.Albums {
 		if _, err := tx.Exec(`INSERT INTO sourcebox_photo_albums
 (id,name,type,source_roots,recursive,cover_photo_id,status,create_time,update_time)
-VALUES(?,?,?,?,?,?,?,?,?)`, album.ID, album.Name, album.Type, album.SourceRoots, album.Recursive,
+VALUES(?,?,?,?,?,?,?,?,?)
+ON CONFLICT(id) DO UPDATE SET name=excluded.name,type=excluded.type,source_roots=excluded.source_roots,
+recursive=excluded.recursive,cover_photo_id=excluded.cover_photo_id,status=excluded.status,
+create_time=excluded.create_time,update_time=excluded.update_time`,
+			album.ID, album.Name, album.Type, album.SourceRoots, album.Recursive,
 			album.CoverPhotoID, album.Status, album.CreateTime, album.UpdateTime); err != nil {
 			return err
 		}
@@ -309,7 +345,14 @@ VALUES(?,?,?,?,?,?,?,?,?)`, album.ID, album.Name, album.Type, album.SourceRoots,
 		if _, err := tx.Exec(`INSERT INTO sourcebox_photos
 (id,album_id,file_name,relative_path,source_path,mime_type,sha256,size,width,height,taken_at,
 metadata_status,metadata_json,status,trashed_at,create_time,update_time)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, photo.ID, photo.AlbumID, photo.FileName, photo.RelativePath,
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+ON CONFLICT(id) DO UPDATE SET album_id=excluded.album_id,file_name=excluded.file_name,
+relative_path=excluded.relative_path,source_path=excluded.source_path,mime_type=excluded.mime_type,
+sha256=excluded.sha256,size=excluded.size,width=excluded.width,height=excluded.height,
+taken_at=excluded.taken_at,metadata_status=excluded.metadata_status,metadata_json=excluded.metadata_json,
+status=excluded.status,trashed_at=excluded.trashed_at,create_time=excluded.create_time,
+update_time=excluded.update_time`,
+			photo.ID, photo.AlbumID, photo.FileName, photo.RelativePath,
 			photo.SourcePath, photo.MimeType, photo.SHA256, photo.Size, photo.Width, photo.Height,
 			photo.TakenAt, photo.MetadataStatus, photo.MetadataJSON, photo.Status, photo.TrashedAt,
 			photo.CreateTime, photo.UpdateTime); err != nil {
@@ -318,9 +361,21 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, photo.ID, photo.AlbumID, photo.FileN
 	}
 	for _, album := range snapshot.Photos.SmartAlbums {
 		if _, err := tx.Exec(`INSERT INTO sourcebox_smart_albums
-(id,name,match_type,rules_json,enabled,create_time,update_time) VALUES(?,?,?,?,?,?,?)`,
+(id,name,match_type,rules_json,enabled,create_time,update_time) VALUES(?,?,?,?,?,?,?)
+ON CONFLICT(id) DO UPDATE SET name=excluded.name,match_type=excluded.match_type,
+rules_json=excluded.rules_json,enabled=excluded.enabled,create_time=excluded.create_time,
+update_time=excluded.update_time`,
 			album.ID, album.Name, album.MatchType, album.RulesJSON, album.Enabled,
 			album.CreateTime, album.UpdateTime); err != nil {
+			return err
+		}
+	}
+	for dataset, cursor := range syncedAt {
+		if cursor == "" {
+			continue
+		}
+		if _, err := tx.Exec(`INSERT INTO sourcebox_sync_state(dataset,synced_at) VALUES(?,?)
+ON CONFLICT(dataset) DO UPDATE SET synced_at=excluded.synced_at`, dataset, cursor); err != nil {
 			return err
 		}
 	}
@@ -340,12 +395,22 @@ func insertAction(tx *sql.Tx, exported SourceboxExport) error {
 	_, err = tx.Exec(`INSERT INTO sourcebox_actions
 (id,name,icon,action_index,device,type,state,category,rating,comments_json,labels,refs,remark,start_at,end_at,
 duration,create_time,update_time,other_json)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+ON CONFLICT(id) DO UPDATE SET name=excluded.name,icon=excluded.icon,action_index=excluded.action_index,
+device=excluded.device,type=excluded.type,state=excluded.state,category=excluded.category,
+rating=excluded.rating,comments_json=excluded.comments_json,labels=excluded.labels,refs=excluded.refs,
+remark=excluded.remark,start_at=excluded.start_at,end_at=excluded.end_at,duration=excluded.duration,
+create_time=excluded.create_time,update_time=excluded.update_time,other_json=excluded.other_json`,
 		action.ID, action.Name, action.Icon, action.Index, action.Device, action.Type, action.State,
 		action.Category, action.Rating, string(comments), action.Labels, action.Refs, action.Remark,
 		action.Start, action.End, action.Duration, action.CreateTime, action.UpdateTime, other)
 	if err != nil {
 		return err
+	}
+	for _, table := range []string{"sourcebox_action_comments", "sourcebox_checklists", "sourcebox_habits"} {
+		if _, err := tx.Exec("DELETE FROM "+table+" WHERE action_id=?", action.ID); err != nil {
+			return err
+		}
 	}
 	for _, comment := range exported.Comments {
 		if _, err := tx.Exec(`INSERT INTO sourcebox_action_comments(id,action_id,content,create_time)
@@ -375,19 +440,33 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, habit.ID, habit.Category, habit.ActionID, habi
 
 func (s *Store) SourceboxCounts() (SourceboxCounts, error) {
 	var counts SourceboxCounts
+	actions, err := s.effectiveSourceboxActionSummaries()
+	if err != nil {
+		return counts, fmt.Errorf("count local actions: %w", err)
+	}
+	counts.Actions = len(actions)
+	for _, action := range actions {
+		switch action.Type {
+		case "todo":
+			counts.Todos++
+		case "record":
+			counts.Tasks++
+		case "book":
+			counts.Books++
+		case "habit":
+			counts.Habits++
+		}
+	}
+	var legacyTodos int
 	queries := []struct {
 		query string
 		dest  *int
 	}{
-		{"SELECT COUNT(*) FROM sourcebox_actions", &counts.Actions},
 		{"SELECT COUNT(*) FROM sourcebox_notes", &counts.Notes},
-		{"SELECT (SELECT COUNT(*) FROM sourcebox_todos) + (SELECT COUNT(*) FROM sourcebox_actions WHERE type='todo')", &counts.Todos},
-		{"SELECT COUNT(*) FROM sourcebox_actions WHERE type='record'", &counts.Tasks},
-		{"SELECT COUNT(*) FROM sourcebox_actions WHERE type='book'", &counts.Books},
+		{"SELECT COUNT(*) FROM sourcebox_todos", &legacyTodos},
 		{"SELECT COUNT(*) FROM sourcebox_commands", &counts.Commands},
 		{"SELECT COUNT(*) FROM sourcebox_action_comments", &counts.Comments},
 		{"SELECT COUNT(*) FROM sourcebox_checklists", &counts.Checklists},
-		{"SELECT COUNT(*) FROM sourcebox_habits", &counts.Habits},
 		{"SELECT COUNT(*) FROM sourcebox_action_types", &counts.ActionTypes},
 		{"SELECT COUNT(*) FROM sourcebox_recommendations", &counts.Recommendations},
 		{"SELECT COUNT(*) FROM sourcebox_photo_albums", &counts.PhotoAlbums},
@@ -399,6 +478,7 @@ func (s *Store) SourceboxCounts() (SourceboxCounts, error) {
 			return counts, fmt.Errorf("count local data: %w", err)
 		}
 	}
+	counts.Todos += legacyTodos
 	return counts, nil
 }
 
@@ -406,24 +486,20 @@ func (s *Store) ListSourceboxActions(actionType string, limit int) ([]SourceboxA
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	rows, err := s.db.Query(`SELECT id,name,type,state,COALESCE(category,''),COALESCE(remark,''),
-COALESCE(start_at,''),COALESCE(end_at,''),COALESCE(duration,0)
-FROM sourcebox_actions WHERE (? = '' OR type = ?) ORDER BY COALESCE(start_at,create_time,'') DESC LIMIT ?`,
-		actionType, actionType, limit)
+	actions, err := s.effectiveSourceboxActionSummaries()
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := make([]SourceboxActionSummary, 0)
-	for rows.Next() {
-		var action SourceboxActionSummary
-		if err := rows.Scan(&action.ID, &action.Name, &action.Type, &action.State, &action.Category,
-			&action.Remark, &action.Start, &action.End, &action.Duration); err != nil {
-			return nil, err
+	for _, action := range actions {
+		if actionType == "" || action.Type == actionType {
+			out = append(out, action)
+			if len(out) == limit {
+				break
+			}
 		}
-		out = append(out, action)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (s *Store) ListSourceboxNotes(limit int) ([]SourceboxNote, error) {

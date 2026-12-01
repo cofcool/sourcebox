@@ -183,6 +183,37 @@ CREATE TABLE IF NOT EXISTS sourcebox_metadata (
   key TEXT PRIMARY KEY NOT NULL,
   value TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS sourcebox_sync_state (
+  dataset TEXT PRIMARY KEY NOT NULL,
+  synced_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sourcebox_pending_changes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  entity TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  operation TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sourcebox_pending_actions (
+  pending_id INTEGER PRIMARY KEY NOT NULL,
+  id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  icon TEXT,
+  action_index TEXT,
+  device TEXT,
+  type TEXT NOT NULL,
+  state TEXT NOT NULL,
+  category TEXT,
+  rating INTEGER,
+  comments_json TEXT NOT NULL DEFAULT '[]',
+  labels TEXT,
+  refs TEXT,
+  remark TEXT,
+  start_at TEXT,
+  end_at TEXT,
+  duration INTEGER,
+  create_time TEXT,
+  update_time TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_sourcebox_actions_type_state_start
   ON sourcebox_actions(type, state, start_at);
 CREATE INDEX IF NOT EXISTS idx_sourcebox_todos_state_start
@@ -197,6 +228,8 @@ CREATE INDEX IF NOT EXISTS idx_sourcebox_recommendations_data
   ON sourcebox_recommendations(table_name, data_id);
 CREATE INDEX IF NOT EXISTS idx_sourcebox_photos_album_taken
   ON sourcebox_photos(album_id, taken_at);
+CREATE INDEX IF NOT EXISTS idx_sourcebox_pending_order
+  ON sourcebox_pending_changes(id);
 `
 
 func (s *Store) migrateSourcebox() error {

@@ -43,6 +43,10 @@ func (a *API) SyncSourceboxData() (store.SourceboxCounts, error) {
 	return a.services.SyncSourceboxData()
 }
 
+func (a *API) FullSyncSourceboxData() (store.SourceboxCounts, error) {
+	return a.services.FullSyncSourceboxData()
+}
+
 func (a *API) SourceboxCounts() (store.SourceboxCounts, error) {
 	return a.services.SourceboxCounts()
 }

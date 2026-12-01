@@ -72,8 +72,11 @@ func (w *Workspace) View(c *ui.Context) {
 					ui.Text(c, "TheSourceBox").FontSize(24).Bold()
 					ui.Text(c, w.pageTitle()).FontSize(13)
 				})
-				if ui.Button(c, "同步").Clicked() {
+				if ui.Button(c, "增量同步").Clicked() {
 					w.sync()
+				}
+				if ui.Button(c, "全量同步").Clicked() {
+					w.fullSync()
 				}
 			})
 			if w.message != "" {
@@ -140,8 +143,11 @@ func (w *Workspace) today(c *ui.Context) {
 	w.showActions(c, "")
 	w.panel(c, "快速操作", "保持 Android 端的主要入口，同时提供桌面本地工具。", func() {
 		ui.Row(c).Gap(10).Children(func() {
-			if ui.PrimaryButton(c, "同步行动和照片").Clicked() {
+			if ui.PrimaryButton(c, "增量同步行动和照片").Clicked() {
 				w.sync()
+			}
+			if ui.Button(c, "全量同步").Clicked() {
+				w.fullSync()
 			}
 			if ui.Button(c, "打开本地命令").Clicked() {
 				w.page = "commands"
@@ -206,8 +212,11 @@ func (w *Workspace) module(c *ui.Context) {
 		if w.services.BackendURL() == "" {
 			ui.Text(c, "请先在设置中配置后端根地址。").FontSize(12)
 		}
-		if ui.PrimaryButton(c, "同步").Clicked() {
+		if ui.PrimaryButton(c, "增量同步").Clicked() {
 			w.sync()
+		}
+		if ui.Button(c, "全量同步").Clicked() {
+			w.fullSync()
 		}
 	})
 	switch w.page {
@@ -446,12 +455,23 @@ func (w *Workspace) refresh() {
 func (w *Workspace) sync() {
 	counts, err := w.services.SyncSourceboxData()
 	if err != nil {
-		w.message = "同步失败：" + err.Error()
+		w.message = "增量同步失败：" + err.Error()
 		return
 	}
 	w.counts = counts
 	w.refresh()
-	w.message = fmt.Sprintf("同步完成：%d 条行动、%d 张照片、%d 个相册。", counts.Actions, counts.Photos, counts.PhotoAlbums)
+	w.message = fmt.Sprintf("增量同步完成：%d 条行动、%d 张照片、%d 个相册。", counts.Actions, counts.Photos, counts.PhotoAlbums)
+}
+
+func (w *Workspace) fullSync() {
+	counts, err := w.services.FullSyncSourceboxData()
+	if err != nil {
+		w.message = "全量同步失败：" + err.Error()
+		return
+	}
+	w.counts = counts
+	w.refresh()
+	w.message = fmt.Sprintf("全量同步完成：%d 条行动、%d 张照片、%d 个相册。", counts.Actions, counts.Photos, counts.PhotoAlbums)
 }
 
 func (w *Workspace) runCommand(id string) {

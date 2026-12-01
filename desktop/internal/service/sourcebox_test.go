@@ -1,10 +1,13 @@
 package service
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/example/thesourcebox-desktop/internal/store"
@@ -50,7 +53,7 @@ func TestSyncSourceboxDataUsesSessionCredentialsAndPersistsExports(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if counts.Actions != 1 || counts.Books != 1 || counts.Notes != 1 ||
+	if counts.Actions != 1 || counts.Books != 1 || counts.Notes != 0 ||
 		counts.Commands != 1 || counts.ActionTypes != 1 ||
 		counts.Recommendations != 1 || counts.PhotoAlbums != 1 || counts.Photos != 1 {
 		t.Fatalf("unexpected sync counts: %+v", counts)
@@ -64,6 +67,219 @@ func TestSyncSourceboxDataUsesSessionCredentialsAndPersistsExports(t *testing.T)
 	}
 	if _, err := db.GetConfig("api.password"); err == nil {
 		t.Fatal("backend password must not be persisted")
+	}
+}
+
+func TestSyncSourceboxDataUsesCursorsAndMergesIncrementalExports(t *testing.T) {
+	requestCounts := map[string]int{}
+	queries := map[string][]string{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestCounts[r.URL.Path]++
+		queries[r.URL.Path] = append(queries[r.URL.Path], r.URL.Query().Get("updateTime"))
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/action/exportAll":
+			if requestCounts[r.URL.Path] == 1 {
+				fmt.Fprint(w, `[
+{"record":{"id":"a1","name":"First","type":"record","state":"todo","createTime":"2026-11-24 09:00:00","updateTime":"2026-11-24 10:01:00"},"comments":[],"checklists":[]},
+{"record":{"id":"a2","name":"Keep","type":"book","state":"todo","createTime":"2026-11-24 09:00:00","updateTime":"2026-11-24 10:00:00"},"comments":[],"checklists":[]}
+]`)
+			} else {
+				fmt.Fprint(w, `[{"record":{"id":"a1","name":"Updated","type":"record","state":"done","createTime":"2026-11-24 09:00:00","updateTime":"2026-11-24 10:05:00"},"comments":[],"checklists":[]}]`)
+			}
+		case "/cmd/exportAll":
+			if requestCounts[r.URL.Path] == 1 {
+				fmt.Fprint(w, `[{"id":"c1","cmd":"git status","tags":["git"],"updateTime":"2026-11-24 10:02:00"}]`)
+			} else {
+				fmt.Fprint(w, `[]`)
+			}
+		case "/action/types":
+			fmt.Fprint(w, `{"types":[{"id":"record","name":"Record","type":"record","createTime":"2026-11-24 10:00:00"}],"states":"todo,done"}`)
+		case "/action/recommend":
+			if requestCounts[r.URL.Path] == 1 {
+				fmt.Fprint(w, `[{"id":"r1","dataId":"a1","table":"action","updateTime":"2026-11-24 10:03:00"}]`)
+			} else {
+				fmt.Fprint(w, `[]`)
+			}
+		case "/photo/exportAll":
+			if requestCounts[r.URL.Path] == 1 {
+				fmt.Fprint(w, `{"albums":[{"id":"p1","name":"Photos","updateTime":"2026-11-24 10:04:00"}],"photos":[{"id":"f1","albumId":"p1","fileName":"one.jpg","size":12,"updateTime":"2026-11-24 10:04:00"}],"smartAlbums":[]}`)
+			} else {
+				fmt.Fprint(w, `{"albums":[],"photos":[],"smartAlbums":[]}`)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	db, err := store.Open(filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	services := New(db)
+	if err := services.SetBackendCredentials(server.URL, "tester", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := services.SyncSourceboxData(); err != nil {
+		t.Fatal(err)
+	}
+	counts, err := services.SyncSourceboxData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts.Actions != 2 || counts.Commands != 1 || counts.Recommendations != 1 ||
+		counts.Photos != 1 || counts.PhotoAlbums != 1 {
+		t.Fatalf("incremental sync removed unchanged rows: %+v", counts)
+	}
+	actions, err := services.ListSourceboxActions("", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]string{}
+	for _, action := range actions {
+		names[action.ID] = action.Name
+	}
+	if names["a1"] != "Updated" || names["a2"] != "Keep" {
+		t.Fatalf("incremental action merge = %#v", names)
+	}
+	for _, endpoint := range []string{
+		"/action/exportAll", "/cmd/exportAll", "/action/recommend", "/photo/exportAll",
+	} {
+		if len(queries[endpoint]) != 2 || queries[endpoint][0] != "" || queries[endpoint][1] == "" {
+			t.Errorf("%s updateTime queries = %#v", endpoint, queries[endpoint])
+		}
+	}
+	fullCounts, err := services.FullSyncSourceboxData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fullCounts.Actions != 1 || fullCounts.Commands != 0 ||
+		fullCounts.Recommendations != 0 || fullCounts.Photos != 0 || fullCounts.PhotoAlbums != 0 {
+		t.Fatalf("full sync should replace server-backed datasets: %+v", fullCounts)
+	}
+	for _, endpoint := range []string{
+		"/action/exportAll", "/cmd/exportAll", "/action/recommend", "/photo/exportAll",
+	} {
+		if len(queries[endpoint]) != 3 || queries[endpoint][2] != "" {
+			t.Errorf("%s full sync query = %#v", endpoint, queries[endpoint])
+		}
+	}
+	if requestCounts["/note/exportAll"] != 0 {
+		t.Fatal("notes must not be downloaded as part of synchronization")
+	}
+}
+
+func TestSyncStopsBeforeDownloadWhenPendingChangePushFails(t *testing.T) {
+	exportRequests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/action" {
+			http.Error(w, "write rejected", http.StatusBadRequest)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/exportAll") {
+			exportRequests++
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+
+	db, err := store.Open(filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.EnqueueSourceboxActionSave(store.SourceboxAction{
+		ID: "local-1", Name: "Offline", Type: "record", State: "todo",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	services := New(db)
+	if err := services.SetBackendCredentials(server.URL, "tester", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := services.SyncSourceboxData(); err == nil {
+		t.Fatal("expected the failed push to abort synchronization")
+	}
+	pending, err := db.SourceboxPendingChanges()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 || exportRequests != 0 {
+		t.Fatalf("push failure should retain the change and block downloads: pending=%d exports=%d", len(pending), exportRequests)
+	}
+	actions, err := services.ListSourceboxActions("record", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(actions) != 1 || actions[0].Name != "Offline" {
+		t.Fatalf("pending action was not merged into local reads: %+v", actions)
+	}
+}
+
+func TestSyncPushesPendingChangesInQueueOrder(t *testing.T) {
+	var pushed []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost && r.URL.Path == "/action" {
+			var action store.SourceboxAction
+			if err := json.NewDecoder(r.Body).Decode(&action); err != nil {
+				t.Error(err)
+			}
+			pushed = append(pushed, "save:"+action.ID)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method == http.MethodDelete && r.URL.Path == "/action/a1" {
+			pushed = append(pushed, "delete:a1")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		switch r.URL.Path {
+		case "/action/exportAll", "/cmd/exportAll":
+			fmt.Fprint(w, `[]`)
+		case "/action/types":
+			fmt.Fprint(w, `{"types":[],"states":""}`)
+		case "/action/recommend":
+			fmt.Fprint(w, `[]`)
+		case "/photo/exportAll":
+			fmt.Fprint(w, `{"albums":[],"photos":[],"smartAlbums":[]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	db, err := store.Open(filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.EnqueueSourceboxActionSave(store.SourceboxAction{
+		ID: "a1", Name: "Queued", Type: "record", State: "todo",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.EnqueueSourceboxActionDelete("a1"); err != nil {
+		t.Fatal(err)
+	}
+	services := New(db)
+	if err := services.SetBackendCredentials(server.URL, "tester", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := services.SyncSourceboxData(); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(pushed, []string{"save:a1", "delete:a1"}) {
+		t.Fatalf("pending changes pushed out of order: %v", pushed)
+	}
+	pending, err := db.SourceboxPendingChanges()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 0 {
+		t.Fatalf("pending changes remain after successful push: %+v", pending)
 	}
 }
 

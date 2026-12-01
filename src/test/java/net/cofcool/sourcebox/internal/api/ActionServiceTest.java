@@ -105,6 +105,16 @@ class ActionServiceTest extends BaseTest {
     }
 
     @Test
+    void findUpdatedSinceReturnsChangedActions(VertxTestContext testContext) {
+        actionService.findUpdatedSince(LocalDateTime.now().minusHours(1))
+            .onComplete(testContext.succeeding(records -> testContext.verify(() -> {
+                Assertions.assertTrue(records.stream()
+                    .anyMatch(record -> defaultRecord.id().equals(record.record().id())));
+                testContext.completeNow();
+            })));
+    }
+
+    @Test
     void recommendationIsIdempotentAndCanBeCancelled(VertxTestContext testContext) {
         actionService.recommend(defaultRecord.id())
             .compose(first -> actionService.recommend(defaultRecord.id())

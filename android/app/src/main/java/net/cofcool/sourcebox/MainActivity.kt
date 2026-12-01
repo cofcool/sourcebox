@@ -965,6 +965,15 @@ private fun MoreScreen(
                     ) {
                         Text("立即同步")
                     }
+                    OutlinedButton(
+                        onClick = {
+                            onSyncData()
+                            vm.fullSyncAllData()
+                        },
+                        enabled = !vm.busy
+                    ) {
+                        Text("全量同步")
+                    }
                 }
 
                 Text(
@@ -1006,7 +1015,7 @@ private fun MoreScreen(
         MoreToolCard(
             icon = Icons.Default.Assessment,
             title = "数据统计",
-            description = "按年份、状态和类别统计任务",
+            description = "任务等数据的统计",
             onClick = onStatistics
         )
         MoreToolCard(
@@ -3895,9 +3904,6 @@ private fun ChecklistItem(
                 ) {
                     Icon(Icons.Default.Check, contentDescription = "保存进度")
                 }
-            }
-            IconButton(onClick = { onDelete(checklist.id) }, enabled = !busy) {
-                Icon(Icons.Default.Delete, contentDescription = "删除")
             }
         }
     }

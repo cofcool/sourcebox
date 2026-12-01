@@ -30,7 +30,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import net.cofcool.sourcebox.data.ActionCheckList
 import net.cofcool.sourcebox.data.ActionComment
 import net.cofcool.sourcebox.data.ActionExport
@@ -39,6 +38,7 @@ import net.cofcool.sourcebox.data.ActionRecord
 import net.cofcool.sourcebox.data.ActionStatistics
 import net.cofcool.sourcebox.data.ActionTypeResponse
 import net.cofcool.sourcebox.data.CommandRecord
+import net.cofcool.sourcebox.data.IncrementalSyncEngine
 import net.cofcool.sourcebox.data.HabitDefinition
 import net.cofcool.sourcebox.data.HabitRecord
 import net.cofcool.sourcebox.data.HabitValueChange
@@ -102,7 +102,7 @@ data class LanShareDownloadState(
 
 private data class ExportData(
     val actions: List<ActionExport>,
-    val notes: List<NoteRecord>,
+    val commands: List<CommandRecord>,
     val types: ActionTypeResponse,
     val photos: PhotoExport,
     val recommendations: List<RecommendRecord>
@@ -114,8 +114,8 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
     private val timerPreferences = application.getSharedPreferences("pomodoro_timer", Context.MODE_PRIVATE)
     private val notificationManager =
         application.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val syncMutex = Mutex()
+    private val syncEngine = IncrementalSyncEngine()
     private var timerJob: Job? = null
     private var timerDeadlineElapsed = 0L
     var timerState by mutableStateOf(
@@ -205,8 +205,6 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         private set
     var localNoteCount by mutableStateOf(actionDatabase.noteCount())
         private set
-    var lastNoteSync by mutableStateOf(actionDatabase.lastSyncedAt("notes"))
-        private set
     var pendingChangeCount by mutableStateOf(actionDatabase.pendingChangeCount())
         private set
     var lastTypeSync by mutableStateOf(actionDatabase.lastSyncedAt("types"))
@@ -216,6 +214,7 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         createTimerNotificationChannel()
         connectivityManager.registerDefaultNetworkCallback(networkCallback)
         refreshTools()
+        syncAllData()
         viewModelScope.launch {
             while (isActive) {
                 delay(DIRTY_SYNC_RETRY_INTERVAL.milliseconds)
@@ -233,31 +232,36 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         withContext(Dispatchers.IO) { actionDatabase.actionStatistics(year, state, category) }
 
     suspend fun photoAlbums(): List<PhotoAlbum> =
-        withContext(Dispatchers.IO) {
-            try {
-                api.photoAlbums()
-            } catch (_: Exception) {
-                actionDatabase.photoAlbums()
-            }
-        }
+        withContext(Dispatchers.IO) { actionDatabase.photoAlbums() }
 
     suspend fun savePhotoAlbum(album: PhotoAlbum): PhotoAlbum =
-        withContext(Dispatchers.IO) { api.savePhotoAlbum(album) }
+        writeWithOfflineFallback {
+            withContext(Dispatchers.IO) { actionDatabase.markPhotoAlbumDirty(album) }
+        }.first
+
+    suspend fun deletePhotoAlbum(albumId: String) {
+        writeDeleteWithOfflineFallback {
+            withContext(Dispatchers.IO) { actionDatabase.markPhotoAlbumDeleted(albumId) }
+        }
+    }
 
     suspend fun photoAlbumPhotos(albumId: String): List<PhotoRecord> =
-        withContext(Dispatchers.IO) {
-            try {
-                api.photoAlbumPhotos(albumId)
-            } catch (_: Exception) {
-                actionDatabase.photoAlbumPhotos(albumId)
-            }
-        }
+        withContext(Dispatchers.IO) { actionDatabase.photoAlbumPhotos(albumId) }
 
     suspend fun scanPhotoAlbum(albumId: String) =
         withContext(Dispatchers.IO) { api.scanPhotoAlbum(albumId) }
 
-    suspend fun trashPhoto(photoId: String) =
-        withContext(Dispatchers.IO) { api.trashPhoto(photoId) }
+    suspend fun trashPhoto(photoId: String) {
+        writeWithOfflineFallback {
+            withContext(Dispatchers.IO) { actionDatabase.markPhotoTrashed(photoId) }
+        }
+    }
+
+    suspend fun restorePhoto(photoId: String) {
+        writeWithOfflineFallback {
+            withContext(Dispatchers.IO) { actionDatabase.markPhotoRestored(photoId) }
+        }
+    }
 
     fun photoThumbnailUrl(photoId: String): String = api.photoThumbnailUrl(photoId)
 
@@ -326,19 +330,6 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
     fun setRecommended(actionId: String, recommended: Boolean) = perform {
         require(actionId.isNotBlank()) { "行动 ID 不能为空" }
         val (_, offline) = writeWithOfflineFallback(
-            server = {
-                if (recommended) {
-                    val saved = api.recommendAction(actionId)
-                    withContext(Dispatchers.IO) { actionDatabase.saveRecommendation(saved) }
-                } else {
-                    api.cancelRecommendation(actionId)
-                    withContext(Dispatchers.IO) {
-                        actionDatabase.recommendations()
-                            .filter { it.dataId == actionId }
-                            .forEach { actionDatabase.deleteRecommendation(it.id) }
-                    }
-                }
-            },
             offline = {
                 withContext(Dispatchers.IO) {
                     actionDatabase.markRecommendationDirty(actionId, recommended)
@@ -431,7 +422,6 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         localActionCount = 0
         localNoteCount = 0
         lastActionSync = null
-        lastNoteSync = null
         lastTypeSync = null
         pendingChangeCount = 0
         message = "本地数据库和离线待同步修改已清除"
@@ -680,11 +670,6 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
                     }
                 )
                 val (_, isDirty) = writeWithOfflineFallback(
-                    server = {
-                        api.saveAction(action).also { saved ->
-                            withContext(Dispatchers.IO) { actionDatabase.saveAction(saved) }
-                        }
-                    },
                     offline = {
                         withContext(Dispatchers.IO) { actionDatabase.markActionDirty(action) }
                         action
@@ -748,209 +733,295 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         if (api.baseUrl().isBlank()) return
         perform {
             syncMutex.withLock {
-                uploadPendingChanges()
-                val exported = coroutineScope {
-                    val actions = async {
-                        api.exportAllActions().map { exportedAction ->
-                            if (exportedAction.record.type != "habit") {
-                                exportedAction
-                            } else {
-                                val habit = api.findHabitRecord(exportedAction.record.id)
-                                exportedAction.copy(
-                                    record = habit.action,
-                                    checklists = habit.checkLists,
-                                    habit = habit.habit
-                                )
-                            }
-                        }
-                    }
-                    val notes = async { api.exportAllNotes() }
-                    val types = async { api.actionTypes() }
-                    val photos = async { api.exportAllPhotos() }
-                    val recommendations = async { api.recommendations() }
-                    ExportData(
-                        actions.await(),
-                        notes.await(),
-                        types.await(),
-                        photos.await(),
-                        recommendations.await()
-                    )
-                }
-                val syncedAt = currentRecordDateTime()
-                withContext(Dispatchers.IO) {
-                    actionDatabase.replaceExportData(
-                        actions = exported.actions,
-                        notes = exported.notes,
-                        actionTypes = exported.types,
-                        photos = exported.photos,
-                        recommendations = exported.recommendations,
-                        syncedAt = syncedAt
-                    )
-                }
-                recommendedIds = exported.recommendations.map { it.dataId }.toSet()
-                localActionCount = exported.actions.size
-                lastActionSync = syncedAt
-                localNoteCount = exported.notes.size
-                lastNoteSync = syncedAt
-                lastTypeSync = syncedAt
+                syncEngine.synchronize(
+                    readPendingChanges = {
+                        withContext(Dispatchers.IO) { actionDatabase.pendingChanges() }
+                    },
+                    pushChange = ::pushPendingChange,
+                    pullChanges = ::downloadIncrementalChanges
+                )
                 refreshPendingCount()
-                recordCategories = withContext(Dispatchers.IO) { actionDatabase.actionCategories() }
-                loadTodayActions()
-                timerRecords = withContext(Dispatchers.IO) {
-                    actionDatabase.allActions("timer")
-                }
-                message = "已同步 ${exported.actions.size} 条行动、${exported.notes.size} 条便笺、${exported.photos.albums.size} 个相册、${exported.photos.photos.size} 张照片"
+            }
+        }
+    }
+
+    fun fullSyncAllData() {
+        if (api.baseUrl().isBlank()) {
+            message = "请先配置服务端地址"
+            return
+        }
+        perform {
+            syncMutex.withLock {
+                syncEngine.synchronize(
+                    readPendingChanges = {
+                        withContext(Dispatchers.IO) { actionDatabase.pendingChanges() }
+                    },
+                    pushChange = ::pushPendingChange,
+                    pullChanges = ::downloadFullSnapshot
+                )
+                refreshPendingCount()
             }
         }
     }
 
     fun syncAllActions() = syncAllData()
 
-    private suspend fun <T> writeWithOfflineFallback(
-        server: suspend () -> T,
-        offline: suspend () -> T
-    ): Pair<T, Boolean> = syncMutex.withLock {
-        if (withContext(Dispatchers.IO) { actionDatabase.pendingChangeCount() } > 0) {
-            try {
-                uploadPendingChanges()
-            } catch (error: Exception) {
-                message = "待同步修改上传失败：${error.message ?: "连接失败"}"
-            }
-            if (withContext(Dispatchers.IO) { actionDatabase.pendingChangeCount() } > 0) {
-                return@withLock offline() to true
+    private suspend fun downloadIncrementalChanges() {
+        downloadChanges(forceFullSnapshot = false)
+    }
+
+    private suspend fun downloadFullSnapshot() {
+        downloadChanges(forceFullSnapshot = true)
+    }
+
+    private suspend fun downloadChanges(forceFullSnapshot: Boolean) {
+        val cursors = if (forceFullSnapshot) {
+            emptyMap()
+        } else {
+            withContext(Dispatchers.IO) {
+                listOf(
+                    "actions", "commands", "photos", "photo_albums",
+                    "smart_albums", "recommendations", "types"
+                ).associateWith(actionDatabase::lastSyncedAt)
             }
         }
+        val exported = coroutineScope {
+            val actions = async {
+                api.exportAllActions(cursors["actions"]).map { exportedAction ->
+                    if (exportedAction.record.type != "habit") {
+                        exportedAction
+                    } else {
+                        val habit = api.findHabitRecord(exportedAction.record.id)
+                        exportedAction.copy(
+                            record = habit.action,
+                            checklists = habit.checkLists,
+                            habit = habit.habit
+                        )
+                    }
+                }
+            }
+            val commands = async { api.exportAllCommands(cursors["commands"]) }
+            val types = async { api.actionTypes() }
+            val photos = async { api.exportAllPhotos(cursors["photos"]) }
+            val recommendations = async { api.recommendations(cursors["recommendations"]) }
+            ExportData(
+                actions.await(),
+                commands.await(),
+                types.await(),
+                photos.await(),
+                recommendations.await()
+            )
+        }
+
+        val nextCursors = mapOf(
+            "actions" to maxOfNotNull(
+                cursors["actions"],
+                exported.actions.flatMap { action ->
+                    listOf(action.record.updateTime) +
+                        action.comments.map { it.updateTime } +
+                        action.checklists.map { it.updateTime } +
+                        listOf(action.habit?.updateTime)
+                }
+            ),
+            "commands" to maxOfNotNull(cursors["commands"], exported.commands.map { it.updateTime }),
+            "photos" to maxOfNotNull(
+                cursors["photos"],
+                exported.photos.albums.map { it.updateTime } +
+                    exported.photos.photos.map { it.updateTime } +
+                    exported.photos.smartAlbums.map { it.updateTime }
+            ),
+            "recommendations" to maxOfNotNull(
+                cursors["recommendations"], exported.recommendations.map { it.updateTime }
+            ),
+            "types" to maxOfNotNull(cursors["types"], exported.types.types.map { it.createTime })
+        ).mapNotNull { (dataset, cursor) -> cursor?.let { dataset to it } }.toMap()
+        val fullSnapshotDatasets = buildSet {
+            if (cursors["actions"] == null) add("actions")
+            if (cursors["commands"] == null) add("commands")
+            if (cursors["photos"] == null) {
+                add("photos")
+                add("photo_albums")
+                add("smart_albums")
+            }
+            if (cursors["recommendations"] == null) add("recommendations")
+        }
+        withContext(Dispatchers.IO) {
+            actionDatabase.replaceExportData(
+                actions = exported.actions,
+                commands = exported.commands,
+                actionTypes = exported.types,
+                photos = exported.photos,
+                recommendations = exported.recommendations,
+                syncedAt = nextCursors,
+                fullSnapshotDatasets = fullSnapshotDatasets,
+                forceFullSnapshot = forceFullSnapshot
+            )
+            localActionCount = actionDatabase.actionCount()
+            localNoteCount = actionDatabase.noteCount()
+            lastActionSync = actionDatabase.lastSyncedAt()
+            lastTypeSync = actionDatabase.lastSyncedAt("types")
+            pendingChangeCount = actionDatabase.pendingChangeCount()
+            recordCategories = actionDatabase.actionCategories()
+            timerRecords = actionDatabase.allActions("timer")
+        }
+        recommendedIds = withContext(Dispatchers.IO) {
+            actionDatabase.recommendations().map { it.dataId }.toSet()
+        }
+        loadTodayActions()
+        val syncType = if (forceFullSnapshot) "全量" else "增量"
+        message = "${syncType}同步完成：行动 ${exported.actions.size} 条、命令 ${exported.commands.size} 条、照片 ${exported.photos.photos.size} 张"
+    }
+
+    private fun maxOfNotNull(previous: String?, updates: List<String?>): String? =
+        (updates.filterNotNull() + listOfNotNull(previous)).maxOrNull()
+
+    private suspend fun <T> writeWithOfflineFallback(
+        offline: suspend () -> T
+    ): Pair<T, Boolean> = syncMutex.withLock {
+        val localChange = offline()
         try {
-            server() to false
+            syncEngine.synchronize(
+                readPendingChanges = {
+                    withContext(Dispatchers.IO) { actionDatabase.pendingChanges() }
+                },
+                pushChange = ::pushPendingChange,
+                pullChanges = ::downloadIncrementalChanges
+            )
+            localChange to false
         } catch (error: Exception) {
             Log.d("API", "call server error: $error")
-            if (error !is IOException && (error !is ServerResponseException || !error.isRetryable)) {
+            val pending = withContext(Dispatchers.IO) { actionDatabase.pendingChangeCount() }
+            if ((error !is IOException && (error !is ServerResponseException || !error.isRetryable)) ||
+                pending == 0
+            ) {
                 throw error
             }
-            offline() to true
+            localChange to true
         }
     }
 
     private suspend fun <T> writeRecordDetailWithOfflineFallback(
-        server: suspend () -> T,
         offline: suspend () -> T
     ): Pair<T, Boolean> = syncMutex.withLock {
+        val localChange = offline()
         try {
-            server() to false
+            syncEngine.synchronize(
+                readPendingChanges = {
+                    withContext(Dispatchers.IO) { actionDatabase.pendingChanges() }
+                },
+                pushChange = ::pushPendingChange,
+                pullChanges = ::downloadIncrementalChanges
+            )
+            localChange to false
         } catch (error: Exception) {
             Log.d("API", "save record detail error: $error")
-            if (error !is IOException && (error !is ServerResponseException || !error.isRetryable)) {
+            val pending = withContext(Dispatchers.IO) { actionDatabase.pendingChangeCount() }
+            if ((error !is IOException && (error !is ServerResponseException || !error.isRetryable)) ||
+                pending == 0
+            ) {
                 throw error
             }
-            offline() to true
+            localChange to true
         }
     }
 
     private suspend fun writeDeleteWithOfflineFallback(
-        server: suspend () -> Unit,
         offline: suspend () -> Unit
     ): Boolean = syncMutex.withLock {
-        if (withContext(Dispatchers.IO) { actionDatabase.pendingChangeCount() } > 0) {
-            try {
-                uploadPendingChanges()
-            } catch (error: Exception) {
-                message = "待同步修改上传失败：${error.message ?: "连接失败"}"
-            }
-            if (withContext(Dispatchers.IO) { actionDatabase.pendingChangeCount() } > 0) {
-                offline()
-                return@withLock true
-            }
-        }
+        offline()
         try {
-            server()
+            syncEngine.synchronize(
+                readPendingChanges = {
+                    withContext(Dispatchers.IO) { actionDatabase.pendingChanges() }
+                },
+                pushChange = ::pushPendingChange,
+                pullChanges = ::downloadIncrementalChanges
+            )
             false
         } catch (error: Exception) {
-            if (error !is IOException && (error !is ServerResponseException || !error.isRetryable)) {
+            val pending = withContext(Dispatchers.IO) { actionDatabase.pendingChangeCount() }
+            if ((error !is IOException && (error !is ServerResponseException || !error.isRetryable)) ||
+                pending == 0
+            ) {
                 throw error
             }
-            offline()
             true
         }
     }
 
     private suspend fun retryPendingChanges() {
-        if (api.baseUrl().isBlank() || withContext(Dispatchers.IO) { actionDatabase.pendingChangeCount() } == 0) {
+        if (api.baseUrl().isBlank()) {
             refreshPendingCount()
             return
         }
         try {
-            syncMutex.withLock { uploadPendingChanges() }
-            refreshPendingCount()
-            if (pendingChangeCount == 0) message = "离线修改已全部同步"
+            syncMutex.withLock {
+                syncEngine.synchronize(
+                    readPendingChanges = {
+                        withContext(Dispatchers.IO) { actionDatabase.pendingChanges() }
+                    },
+                    pushChange = ::pushPendingChange,
+                    pullChanges = ::downloadIncrementalChanges
+                )
+                refreshPendingCount()
+            }
         } catch (error: Exception) {
             refreshPendingCount()
-            message = "待同步修改上传失败，${pendingChangeCount} 条仍保存在本地：${error.message ?: "连接失败"}"
+            message = if (pendingChangeCount > 0) {
+                "待同步修改上传失败，$pendingChangeCount 条仍保存在本地：${error.message ?: "连接失败"}"
+            } else {
+                "增量下载失败：${error.message ?: "连接失败"}"
+            }
         }
     }
 
-    private suspend fun uploadPendingChanges() {
-        val changes = withContext(Dispatchers.IO) { actionDatabase.pendingChanges() }
-        for (change in changes) {
-            var canonicalPayload: String? = null
-            when (change.entity to change.operation) {
-                "note" to "save" -> {
-                    val note = json.decodeFromString<NoteRecord>(change.payload)
-                    canonicalPayload = json.encodeToString(api.saveNote(note))
-                }
-                "note" to "delete" -> api.deleteNote(change.entityId)
-                "command" to "save", "command" to "delete", "command" to "store" -> Unit
-                "action" to "save" -> {
-                    val action = json.decodeFromString<ActionExport>(change.payload).record
-                    val saved = api.saveAction(action)
-                    val local = withContext(Dispatchers.IO) { actionDatabase.actionDetails(change.entityId) }
-                        ?: ActionExport(saved)
-                    canonicalPayload = json.encodeToString(local.copy(record = saved))
-                }
-                "action" to "habit_save" -> {
-                    val habit = json.decodeFromString<HabitRecord>(change.payload)
-                    val saved = api.saveHabit(habit)
-                    val local = withContext(Dispatchers.IO) { actionDatabase.actionDetails(change.entityId) }
-                        ?: ActionExport(saved)
-                    canonicalPayload = json.encodeToString(
-                        local.copy(
-                            record = saved,
-                            habit = habit.habit.copy(actionId = saved.id)
-                        )
-                    )
-                }
-                "action" to "habit_value" -> {
-                    val value = json.decodeFromString<HabitValueChange>(change.payload)
-                    val saved = api.saveHabitValue(change.entityId, value.checklist)
-                    withContext(Dispatchers.IO) {
-                        actionDatabase.replaceHabitValue(change.entityId, value.checklistId, saved)
-                    }
-                }
-                "action" to "habit_delete" -> api.deleteHabit(change.entityId)
-                "action" to "comment" -> {
-                    val comment = json.decodeFromString<ActionComment>(change.payload)
-                    api.addRecordComment(change.entityId, comment)
-                }
-                "action" to "checklist_save" -> {
-                    val checklist = json.decodeFromString<ActionCheckList>(change.payload)
-                    api.saveRecordChecklist(change.entityId, checklist)
-                }
-                "action" to "checklist_delete" -> api.deleteRecordChecklist(change.payload)
-                "recommendation" to "save" -> {
-                    canonicalPayload = json.encodeToString(api.recommendAction(change.entityId))
-                }
-                "recommendation" to "delete" -> api.cancelRecommendation(change.entityId)
-                else -> throw IllegalStateException(
-                    "无法处理待同步操作：${change.entity}/${change.operation}"
-                )
+    private suspend fun pushPendingChange(change: net.cofcool.sourcebox.data.PendingChange) {
+        var savedRecommendation: RecommendRecord? = null
+        when (change.entity to change.operation) {
+            "command" to "save" -> api.saveCommand(
+                change.command ?: throw IllegalStateException("待同步命令缺少字段")
+            )
+            "command" to "delete" -> api.deleteCommand(change.entityId)
+            "photo_album" to "album_save" ->
+                api.savePhotoAlbum(change.photoAlbum ?: throw IllegalStateException("待同步相册缺少字段"))
+            "photo_album" to "album_delete" -> api.deletePhotoAlbum(change.entityId)
+            "photo" to "photo_trash" -> api.trashPhoto(change.entityId)
+            "photo" to "photo_restore" -> api.restorePhoto(change.entityId)
+            "action" to "save" ->
+                api.saveAction(change.action ?: throw IllegalStateException("待同步行动缺少字段"))
+            "action" to "delete" -> api.deleteAction(change.entityId)
+            "action" to "habit_save" -> {
+                val action = change.action ?: throw IllegalStateException("待同步习惯缺少行动字段")
+                val habit = change.habit ?: throw IllegalStateException("待同步习惯缺少定义字段")
+                api.saveHabit(HabitRecord(action, habit, change.checklists))
             }
-            withContext(Dispatchers.IO) {
-                actionDatabase.completePendingChange(change, canonicalPayload)
+            "action" to "habit_value" -> {
+                val checklist = change.checklist ?: throw IllegalStateException("待同步习惯记录缺少字段")
+                api.saveHabitValue(change.entityId, checklist.copy(content = ""))
             }
+            "action" to "habit_delete" -> api.deleteHabit(change.entityId)
+            "action" to "comment" -> {
+                val comment = change.comments.firstOrNull()
+                    ?: throw IllegalStateException("待同步回复缺少字段")
+                api.addRecordComment(change.entityId, comment)
+            }
+            "action" to "checklist_save" -> {
+                val checklist = change.checklist ?: throw IllegalStateException("待同步 Checklist 缺少字段")
+                api.saveRecordChecklist(change.entityId, checklist)
+            }
+            "action" to "checklist_delete" ->
+                api.deleteRecordChecklist(change.targetId ?: throw IllegalStateException("待删除 Checklist 缺少 ID"))
+            "recommendation" to "save" ->
+                savedRecommendation = api.recommendAction(change.entityId)
+            "recommendation" to "delete" -> api.cancelRecommendation(change.entityId)
+            else -> throw IllegalStateException(
+                "无法处理待同步操作：${change.entity}/${change.operation}"
+            )
         }
-        localActionCount = withContext(Dispatchers.IO) { actionDatabase.actionCount() }
-        localNoteCount = withContext(Dispatchers.IO) { actionDatabase.noteCount() }
+        withContext(Dispatchers.IO) {
+            actionDatabase.completePendingChange(change, savedRecommendation)
+        }
     }
-
     private suspend fun refreshPendingCount() {
         pendingChangeCount = withContext(Dispatchers.IO) { actionDatabase.pendingChangeCount() }
     }
@@ -979,35 +1050,17 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
             date = currentRecordDateTime(),
             state = "NORMAL"
         )
-        val (saved, isDirty) = writeWithOfflineFallback(
-            server = {
-                api.saveNote(prepared).also { saved ->
-                    withContext(Dispatchers.IO) { actionDatabase.saveNote(saved) }
-                }
-            },
-            offline = {
-                withContext(Dispatchers.IO) { actionDatabase.markNoteDirty(prepared) }
-                prepared
-            }
-        )
+        withContext(Dispatchers.IO) { actionDatabase.saveNote(prepared) }
         notes = withContext(Dispatchers.IO) { actionDatabase.notes() }
         localNoteCount = withContext(Dispatchers.IO) { actionDatabase.noteCount() }
-        refreshPendingCount()
-        message = if (isDirty) "便笺已保存到本地，等待联网同步" else "便笺已保存"
+        message = "便笺已保存到本地"
     }
 
     fun deleteNote(id: String) = perform {
-        val isDirty = writeDeleteWithOfflineFallback(
-            server = {
-                api.deleteNote(id)
-                withContext(Dispatchers.IO) { actionDatabase.deleteNote(id) }
-            },
-            offline = { withContext(Dispatchers.IO) { actionDatabase.markNoteDeleted(id) } }
-        )
+        withContext(Dispatchers.IO) { actionDatabase.deleteNote(id) }
         notes = withContext(Dispatchers.IO) { actionDatabase.notes() }
         localNoteCount = withContext(Dispatchers.IO) { actionDatabase.noteCount() }
-        refreshPendingCount()
-        message = if (isDirty) "便笺已在本地删除，等待联网同步" else "便笺已删除"
+        message = "便笺已从本地删除"
     }
 
     fun refreshTodos(query: String = "", page: Int = 1, state: String = "todo") = perform {
@@ -1045,11 +1098,6 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
             createTime = now
         )
         val (saved, isDirty) = writeWithOfflineFallback(
-            server = {
-                api.addTodo(pendingAction)
-                withContext(Dispatchers.IO) { actionDatabase.saveAction(pendingAction) }
-                pendingAction
-            },
             offline = {
                 withContext(Dispatchers.IO) { actionDatabase.markActionDirty(pendingAction) }
                 pendingAction
@@ -1083,11 +1131,6 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
             createTime = now
         )
         val (saved, isDirty) = writeWithOfflineFallback(
-            server = {
-                api.addTodo(pendingAction)
-                withContext(Dispatchers.IO) { actionDatabase.saveAction(pendingAction) }
-                pendingAction
-            },
             offline = {
                 withContext(Dispatchers.IO) { actionDatabase.markActionDirty(pendingAction) }
                 pendingAction
@@ -1105,11 +1148,6 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
             end = currentRecordDateTime()
         )
         val (updated, isDirty) = writeWithOfflineFallback(
-            server = {
-                api.completeTodo(updatedLocal).also { saved ->
-                    withContext(Dispatchers.IO) { actionDatabase.saveAction(saved) }
-                }
-            },
             offline = {
                 withContext(Dispatchers.IO) { actionDatabase.markActionDirty(updatedLocal) }
                 updatedLocal
@@ -1143,11 +1181,6 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
             refs = todo.refs
         )
         val (saved, isDirty) = writeWithOfflineFallback(
-            server = {
-                api.saveAction(updatedLocal).also { action ->
-                    withContext(Dispatchers.IO) { actionDatabase.saveAction(action) }
-                }
-            },
             offline = {
                 withContext(Dispatchers.IO) { actionDatabase.markActionDirty(updatedLocal) }
                 updatedLocal
@@ -1164,17 +1197,24 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
     fun saveCommand(command: CommandRecord) = perform {
         require(command.cmd.isNotBlank()) { "命令内容不能为空" }
         val prepared = command.withStableId()
-        val saved = api.saveCommand(prepared)
-        withContext(Dispatchers.IO) { actionDatabase.saveCommand(saved) }
+        val (saved, isDirty) = writeWithOfflineFallback(
+            offline = {
+                withContext(Dispatchers.IO) { actionDatabase.markCommandDirty(prepared) }
+                prepared
+            }
+        )
         commands = withContext(Dispatchers.IO) { actionDatabase.commands("") }
-        message = "命令已保存"
+        refreshPendingCount()
+        message = if (isDirty) "命令已保存到本地，等待联网同步" else "命令已保存"
     }
 
     fun deleteCommand(id: String) = perform {
-        api.deleteCommand(id)
-        withContext(Dispatchers.IO) { actionDatabase.deleteCommand(id) }
+        val isDirty = writeDeleteWithOfflineFallback {
+            withContext(Dispatchers.IO) { actionDatabase.markCommandDeleted(id) }
+        }
         commands = withContext(Dispatchers.IO) { actionDatabase.commands("") }
-        message = "命令已删除"
+        refreshPendingCount()
+        message = if (isDirty) "命令已在本地删除，等待联网同步" else "命令已删除"
     }
 
     fun refreshRecords(
@@ -1285,12 +1325,6 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         )
         val habitRecord = HabitRecord(action, definition)
         writeWithOfflineFallback(
-            server = {
-                val saved = api.saveHabit(habitRecord)
-                val savedHabit = habitRecord.copy(action = saved, habit = definition.copy(actionId = saved.id))
-                withContext(Dispatchers.IO) { actionDatabase.saveHabitRecord(savedHabit) }
-                saved
-            },
             offline = {
                 withContext(Dispatchers.IO) { actionDatabase.markHabitDirty(habitRecord) }
                 action
@@ -1305,7 +1339,7 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
             HabitRecord(local.record, local.habit, local.checklists)
         } else {
             api.findHabitRecord(action.id).also { details ->
-                withContext(Dispatchers.IO) { actionDatabase.saveHabitRecord(details) }
+                withContext(Dispatchers.IO) { actionDatabase.cacheHabitRecord(details) }
             }
         }
     }
@@ -1336,15 +1370,6 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
             habit = habit.habit.copy(createTime = habit.habit.createTime ?: now)
         )
         val (saved, isDirty) = writeWithOfflineFallback(
-            server = {
-                val saved = api.saveHabit(prepared)
-                val savedHabit = prepared.copy(
-                    action = saved,
-                    habit = prepared.habit.copy(actionId = saved.id)
-                )
-                withContext(Dispatchers.IO) { actionDatabase.saveHabitRecord(savedHabit) }
-                saved
-            },
             offline = {
                 withContext(Dispatchers.IO) { actionDatabase.markHabitDirty(prepared) }
                 prepared.action
@@ -1378,21 +1403,6 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
             require(value == 0 || value == 1) { "打卡值只能是 0 或 1" }
         }
         writeWithOfflineFallback(
-            server = {
-                api.saveHabitValue(
-                    actionId,
-                    ActionCheckList(
-                        actionId = actionId,
-                        content = "",
-                        first = 0,
-                        last = 0,
-                        current = value,
-                        createTime = currentRecordDateTime()
-                    )
-                ).also { saved ->
-                    withContext(Dispatchers.IO) { actionDatabase.saveActionChecklist(actionId, saved) }
-                }
-            },
             offline = {
                 withContext(Dispatchers.IO) { actionDatabase.markHabitValueDirty(actionId, value) }
             }
@@ -1431,10 +1441,6 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         }
     ) {
         writeDeleteWithOfflineFallback(
-            server = {
-                api.deleteHabit(actionId)
-                withContext(Dispatchers.IO) { actionDatabase.deleteAction(actionId) }
-            },
             offline = { withContext(Dispatchers.IO) { actionDatabase.markHabitDeleted(actionId) } }
         )
     }
@@ -1479,11 +1485,6 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
             createTime = now
         )
         val (saved, isDirty) = writeWithOfflineFallback(
-            server = {
-                api.saveRecord(pendingRecord).also { saved ->
-                    withContext(Dispatchers.IO) { actionDatabase.saveAction(saved) }
-                }
-            },
             offline = {
                 withContext(Dispatchers.IO) { actionDatabase.markActionDirty(pendingRecord) }
                 pendingRecord
@@ -1514,11 +1515,6 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
             createTime = record.createTime ?: currentRecordDateTime()
         )
         val (saved, isDirty) = writeWithOfflineFallback(
-            server = {
-                api.saveRecord(prepared).also { saved ->
-                    withContext(Dispatchers.IO) { actionDatabase.saveAction(saved) }
-                }
-            },
             offline = {
                 withContext(Dispatchers.IO) { actionDatabase.markActionDirty(prepared) }
                 prepared
@@ -1537,17 +1533,12 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
     ) {
         require(content.isNotBlank()) { "回复内容不能为空" }
         val comment = ActionComment(
-            id = UUID.randomUUID().toString(),
+            id = UUID.randomUUID().toString().replace("-", ""),
             actionId = actionId,
             content = content.trim(),
             createTime = currentRecordDateTime()
         )
         val (saved, isDirty) = writeRecordDetailWithOfflineFallback(
-            server = {
-                api.addRecordComment(actionId, comment).also { saved ->
-                    withContext(Dispatchers.IO) { actionDatabase.saveActionComment(actionId, saved) }
-                }
-            },
             offline = {
                 withContext(Dispatchers.IO) { actionDatabase.markActionCommentDirty(actionId, comment) }
                 comment
@@ -1574,13 +1565,6 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
             createTime = checklist.createTime ?: currentRecordDateTime()
         )
         val (saved, isDirty) = writeRecordDetailWithOfflineFallback(
-            server = {
-                api.saveRecordChecklist(actionId, prepared).also { saved ->
-                    withContext(Dispatchers.IO) {
-                        actionDatabase.saveActionChecklist(actionId, saved)
-                    }
-                }
-            },
             offline = {
                 withContext(Dispatchers.IO) {
                     actionDatabase.markActionChecklistDirty(actionId, prepared)
@@ -1594,10 +1578,6 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
 
     fun deleteRecordChecklist(id: String) = perform {
         val isDirty = writeDeleteWithOfflineFallback(
-            server = {
-                api.deleteRecordChecklist(id)
-                withContext(Dispatchers.IO) { actionDatabase.deleteActionChecklist(id) }
-            },
             offline = {
                 withContext(Dispatchers.IO) { actionDatabase.markActionChecklistDeleted(id) }
             }

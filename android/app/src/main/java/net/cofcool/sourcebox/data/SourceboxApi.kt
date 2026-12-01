@@ -58,7 +58,8 @@ data class NoteRecord(
     val id: String = "",
     val content: String = "",
     val date: String? = null,
-    val state: String = "NORMAL"
+    val state: String = "NORMAL",
+    val updateTime: String? = null
 )
 
 @Serializable
@@ -114,7 +115,8 @@ data class ActionComment(
     val id: String = "",
     val actionId: String = "",
     val content: String = "",
-    val createTime: String? = null
+    val createTime: String? = null,
+    val updateTime: String? = null
 )
 
 @Serializable
@@ -367,23 +369,6 @@ class SourceboxApi(context: Context) {
         throw IOException("等待工具执行结果超时")
     }
 
-    suspend fun exportAllNotes(): List<NoteRecord> =
-        listOf()
-
-    suspend fun saveNote(note: NoteRecord): NoteRecord {
-        val updated = note.copy(
-            id = note.id.ifBlank { UUID.randomUUID().toString() },
-            date = note.date ?: java.time.LocalDateTime.now()
-                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")),
-            state = "NORMAL"
-        )
-        return json.decodeFromString(request("/note/note", "POST", json.encodeToString(updated)))
-    }
-
-    suspend fun deleteNote(id: String) {
-        request("/note/note/${Uri.encode(id)}", "DELETE")
-    }
-
     suspend fun addTodo(action: ActionRecord) {
         request("/action", "POST", json.encodeToString(action))
     }
@@ -393,6 +378,11 @@ class SourceboxApi(context: Context) {
 
     suspend fun saveCommand(command: CommandRecord): CommandRecord =
         json.decodeFromString(request("/cmd", "POST", json.encodeToString(command)))
+
+    suspend fun exportAllCommands(updateTime: String? = null): List<CommandRecord> {
+        val query = updateTime?.let { "?updateTime=${Uri.encode(it)}" }.orEmpty()
+        return json.decodeFromString(request("/cmd/exportAll$query"))
+    }
 
     suspend fun deleteCommand(id: String) {
         request("/cmd/${Uri.encode(id)}", "DELETE")
@@ -624,11 +614,15 @@ class SourceboxApi(context: Context) {
                 }
         }
 
-    suspend fun exportAllActions(): List<ActionExport> =
-        json.decodeFromString<List<ActionExport>>(request("/action/exportAll"))
+    suspend fun exportAllActions(updateTime: String? = null): List<ActionExport> {
+        val query = updateTime?.let { "?updateTime=${Uri.encode(it)}" }.orEmpty()
+        return json.decodeFromString(request("/action/exportAll$query"))
+    }
 
-    suspend fun recommendations(): List<RecommendRecord> =
-        json.decodeFromString(request("/action/recommend"))
+    suspend fun recommendations(updateTime: String? = null): List<RecommendRecord> {
+        val query = updateTime?.let { "?updateTime=${Uri.encode(it)}" }.orEmpty()
+        return json.decodeFromString(request("/action/recommend$query"))
+    }
 
     suspend fun recommendAction(actionId: String): RecommendRecord =
         json.decodeFromString(request("/action/recommend/${Uri.encode(actionId)}", "POST"))
@@ -670,6 +664,10 @@ class SourceboxApi(context: Context) {
     suspend fun saveAction(action: ActionRecord): ActionRecord =
         json.decodeFromString(request("/action", "POST", json.encodeToString(action)))
 
+    suspend fun deleteAction(actionId: String) {
+        request("/action/${Uri.encode(actionId)}", "DELETE")
+    }
+
     suspend fun addRecordComment(actionId: String, comment: ActionComment): ActionComment {
         return json.decodeFromString(
             request("/action/comment/${Uri.encode(actionId)}", "POST", json.encodeToString(comment))
@@ -688,8 +686,10 @@ class SourceboxApi(context: Context) {
     suspend fun photoAlbums(): List<PhotoAlbum> =
         json.decodeFromString(request("/photo/albums"))
 
-    suspend fun exportAllPhotos(): PhotoExport =
-        json.decodeFromString(request("/photo/exportAll"))
+    suspend fun exportAllPhotos(updateTime: String? = null): PhotoExport {
+        val query = updateTime?.let { "?updateTime=${Uri.encode(it)}" }.orEmpty()
+        return json.decodeFromString(request("/photo/exportAll$query"))
+    }
 
     fun photoBackupConfigs(): List<PhotoBackupConfig> {
         if (preferences.contains("photo_backup_configs")) {
@@ -821,6 +821,10 @@ class SourceboxApi(context: Context) {
             "POST",
             json.encodeToString(album)
         ))
+
+    suspend fun deletePhotoAlbum(albumId: String) {
+        request("/photo/albums/${Uri.encode(albumId)}", "DELETE")
+    }
 
     suspend fun photoAlbumPhotos(albumId: String): List<PhotoRecord> =
         json.decodeFromString(request("/photo/albums/${Uri.encode(albumId)}/photos"))

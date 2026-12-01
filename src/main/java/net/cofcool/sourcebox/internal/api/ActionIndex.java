@@ -5,6 +5,8 @@ import io.vertx.core.MultiMap;
 import io.vertx.core.Vertx;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import lombok.CustomLog;
 import net.cofcool.sourcebox.internal.api.entity.ActionRecord;
@@ -58,13 +60,29 @@ public class ActionIndex {
             .respond(r -> actionService.saveComment(r.pathParam("actionId"), r.body().asPojo(Comment.class)));
         router.delete("/comment/:id").respond(r -> actionService.deleteComments(r.pathParam("id")));
 
-        router.get("/recommend").respond(r -> actionService.findRecommendations());
+        router.get("/recommend").respond(r -> {
+            String updateTime = r.queryParams().get("updateTime");
+            if (updateTime == null || updateTime.isBlank()) {
+                return actionService.findRecommendations();
+            }
+            return actionService.findRecommendationsUpdatedSince(LocalDateTime.parse(
+                updateTime, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+            ));
+        });
         router.post("/recommend/:actionId")
             .respond(r -> actionService.recommend(r.pathParam("actionId")));
         router.delete("/recommend/:actionId")
             .respond(r -> actionService.cancelRecommendation(r.pathParam("actionId")));
 
-        router.get("/exportAll").respond(context -> actionService.find());
+        router.get("/exportAll").respond(context -> {
+            String updateTime = context.queryParams().get("updateTime");
+            if (updateTime == null || updateTime.isBlank()) {
+                return actionService.find();
+            }
+            return actionService.findUpdatedSince(LocalDateTime.parse(
+                updateTime, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+            ));
+        });
 
         router.get("/statistics/summary").respond(r -> actionService.findStatistics(
             r.queryParams().get("year"),

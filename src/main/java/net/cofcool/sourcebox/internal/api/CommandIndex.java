@@ -10,6 +10,8 @@ import net.cofcool.sourcebox.internal.api.CommandService.ImportParam;
 import net.cofcool.sourcebox.internal.api.entity.CommandRecord;
 import net.cofcool.sourcebox.util.VertxUtils;
 
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 @CustomLog
 public class CommandIndex {
 
@@ -38,7 +40,15 @@ public class CommandIndex {
 
         router.get("/export").respond(r -> commandService.exportHis());
 
-        router.get("/exportAll").respond(r -> commandService.find());
+        router.get("/exportAll").respond(r -> {
+            String updateTime = r.queryParams().get("updateTime");
+            if (updateTime == null || updateTime.isBlank()) {
+                return commandService.find();
+            }
+            return commandService.findUpdatedSince(LocalDateTime.parse(
+                updateTime, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+            ));
+        });
 
         router.post("/enter/:id")
             .respond(r ->  commandService.enter(r.pathParam("id")));

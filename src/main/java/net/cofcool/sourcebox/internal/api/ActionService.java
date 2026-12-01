@@ -615,6 +615,12 @@ public class ActionService {
         return recommendSqlRepository.find();
     }
 
+    public Future<List<Recommend>> findRecommendationsUpdatedSince(LocalDateTime updateTime) {
+        return recommendSqlRepository.find(
+            QueryBuilder.builder().select().from(Recommend.class).and("update_time >= ?", updateTime)
+        );
+    }
+
     public Future<Recommend> recommend(String actionId) {
         return actionRecordSqlRepository.find(actionId).compose(action -> {
             if (!Objects.equals(action.type(), Type.todo.name()) &&
@@ -704,7 +710,8 @@ public class ActionService {
     public Future<Boolean> deleteComments(String id) {
         return commentSqlRepository.find(id)
             .compose(comment -> commentSqlRepository.delete(id)
-                .compose(deleted -> refreshActionIndex(comment.actionId()).map(true)));
+                .compose(deleted -> touchAction(comment.actionId()))
+                .compose(ignored -> refreshActionIndex(comment.actionId()).map(true)));
     }
 
     public Future<Boolean> deleteCommentsByActionId(String actionId) {
@@ -717,7 +724,10 @@ public class ActionService {
     }
 
     public Future<Boolean> deleteCheckList(String id) {
-        return delete(id, checklistSqlRepository::delete);
+        return checklistSqlRepository.find(id)
+            .compose(checklist -> checklistSqlRepository.delete(id)
+                .compose(deleted -> touchAction(checklist.actionId()))
+                .map(true));
     }
 
     public Future<Boolean> deleteCheckListByActionId(String actionId) {
@@ -731,6 +741,11 @@ public class ActionService {
 
     private Future<Boolean> delete(String id, Function<String, Future<Boolean>> deleteFunc) {
         return deleteFunc.apply(id).compose(a -> Future.succeededFuture(true));
+    }
+
+    private Future<Void> touchAction(String actionId) {
+        return actionRecordSqlRepository.find(actionId)
+            .compose(action -> actionRecordSqlRepository.save(action).mapEmpty());
     }
 
     private <T, R, A> Future<R> findAll(Function<ActionRecord.RecordRet, T> mapper, Collector<? super T, A, R> collector) {
@@ -761,9 +776,60 @@ public class ActionService {
         );
     }
 
+    public Future<List<ActionRecord.RecordRet>> findUpdatedSince(LocalDateTime updateTime) {
+        var changedActions = actionRecordSqlRepository.find(
+            QueryBuilder.builder().select().from(ActionRecord.class).and("update_time >= ?", updateTime)
+        );
+        var changedComments = commentSqlRepository.find(
+            QueryBuilder.builder().select().from(Comment.class).and("update_time >= ?", updateTime)
+        );
+        var changedChecklists = checklistSqlRepository.find(
+            QueryBuilder.builder().select().from(CheckList.class).and("update_time >= ?", updateTime)
+        );
+
+        return Future.all(changedActions, changedComments, changedChecklists).compose(changes -> {
+            var actionIds = new HashSet<String>();
+            changes.<List<ActionRecord>>resultAt(0).forEach(action -> actionIds.add(action.id()));
+            changes.<List<Comment>>resultAt(1).forEach(comment -> actionIds.add(comment.actionId()));
+            changes.<List<CheckList>>resultAt(2).forEach(checklist -> actionIds.add(checklist.actionId()));
+            if (actionIds.isEmpty()) {
+                return Future.succeededFuture(List.of());
+            }
+
+            var placeholders = String.join(",", java.util.Collections.nCopies(actionIds.size(), "?"));
+            Object[] ids = actionIds.toArray();
+            return Future.all(
+                actionRecordSqlRepository.find(
+                    QueryBuilder.builder().select().from(ActionRecord.class)
+                        .and("id IN (" + placeholders + ")", ids)
+                ),
+                commentSqlRepository.find(
+                    QueryBuilder.builder().select().from(Comment.class)
+                        .and("action_id IN (" + placeholders + ")", ids)
+                ),
+                checklistSqlRepository.find(
+                    QueryBuilder.builder().select().from(CheckList.class)
+                        .and("action_id IN (" + placeholders + ")", ids)
+                )
+            ).map(rows -> {
+                var commentsByAction = rows.<List<Comment>>resultAt(1).stream()
+                    .collect(Collectors.groupingBy(Comment::actionId));
+                var checklistsByAction = rows.<List<CheckList>>resultAt(2).stream()
+                    .collect(Collectors.groupingBy(CheckList::actionId));
+                return rows.<List<ActionRecord>>resultAt(0).stream()
+                    .map(action -> new ActionRecord.RecordRet(
+                        action,
+                        commentsByAction.getOrDefault(action.id(), List.of()),
+                        checklistsByAction.getOrDefault(action.id(), List.of())
+                    ))
+                    .toList();
+            });
+        });
+    }
+
     public Future<Comment> saveComment(String actionId, Comment pojo) {
         return commentSqlRepository.save(Comment.builder()
-            .id(System.currentTimeMillis() + "")
+            .id(StringUtils.defaultIfBlank(pojo.id(), System.currentTimeMillis() + ""))
             .actionId(actionId).content(pojo.content())
             .createTime(pojo.createTime() != null ? pojo.createTime() : LocalDateTime.now()).updateTime(LocalDateTime.now())
             .build()

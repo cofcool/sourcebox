@@ -93,6 +93,12 @@ public class PhotoService {
             .toList());
     }
 
+    public Future<List<PhotoAlbum>> findAlbumsUpdatedSince(LocalDateTime updateTime) {
+        return albumRepository.find(
+            QueryBuilder.builder().select().from(PhotoAlbum.class).and("update_time >= ?", updateTime)
+        );
+    }
+
     public Future<PhotoAlbum> findAlbum(String id) {
         return albumRepository.find(id);
     }
@@ -314,6 +320,12 @@ public class PhotoService {
         return photoRepository.find();
     }
 
+    public Future<List<Photo>> findPhotosUpdatedSince(LocalDateTime updateTime) {
+        return photoRepository.find(
+            QueryBuilder.builder().select().from(Photo.class).and("update_time >= ?", updateTime)
+        );
+    }
+
     public Future<List<Photo>> findPhotoPage(String year, String status, String category,
                                               int page, int size) {
         if (page < 1 || size < 1) {
@@ -473,6 +485,12 @@ public class PhotoService {
 
     public Future<List<SmartAlbum>> findSmartAlbums() {
         return smartRepository.find();
+    }
+
+    public Future<List<SmartAlbum>> findSmartAlbumsUpdatedSince(LocalDateTime updateTime) {
+        return smartRepository.find(
+            QueryBuilder.builder().select().from(SmartAlbum.class).and("update_time >= ?", updateTime)
+        );
     }
 
     public Future<Boolean> deleteSmartAlbum(String id) {

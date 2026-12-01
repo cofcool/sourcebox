@@ -20,7 +20,7 @@ import net.cofcool.sourcebox.util.VertxUtils.JDBCPoolConfig;
 @CustomLog
 public class ConfigService {
 
-    static final int DB_VERSION = 9;
+    static final int DB_VERSION = 10;
 
     private static final class ServiceHolder {
         private static final ConfigService SERVICE = new ConfigService();
@@ -87,9 +87,14 @@ public class ConfigService {
         ));
 
 
-        migrationSteps.put(DB_VERSION, List.of(
+        migrationSteps.put(9, List.of(
             "ALTER TABLE action_record ALTER COLUMN remark VARCHAR(5000)",
             "ALTER TABLE comment ALTER COLUMN content VARCHAR(5000)"
+        ));
+
+        migrationSteps.put(10, List.of(
+            "ALTER TABLE note ADD COLUMN update_time TIMESTAMP",
+            "UPDATE note SET update_time = date WHERE update_time IS NULL"
         ));
 
         try (Connection conn = DriverManager.getConnection(config.getUrl());

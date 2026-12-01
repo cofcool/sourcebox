@@ -119,6 +119,12 @@ public class CommandService {
         return repository.find();
     }
 
+    public Future<List<CommandRecord>> findUpdatedSince(LocalDateTime updateTime) {
+        return repository.find(
+            QueryBuilder.builder().select().from(CommandRecord.class).and("update_time >= ?", updateTime)
+        );
+    }
+
     public Future<List<CommandRecord>> find(String aliasTags) {
         var builder = QueryBuilder.builder().select().from(CommandRecord.class)
             .orderBy("create_time desc").limit(50);

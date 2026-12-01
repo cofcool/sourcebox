@@ -11,6 +11,8 @@ import net.cofcool.sourcebox.internal.api.entity.Note;
 import net.cofcool.sourcebox.util.JsonUtil;
 import net.cofcool.sourcebox.util.VertxUtils;
 
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
 
@@ -30,7 +32,15 @@ public class NoteIndex {
                 .andThen(it -> Json.encodeToBuffer(it.result()))
         );
 
-        router.get("/exportAll").respond(context -> noteService.find());
+        router.get("/exportAll").respond(context -> {
+            String updateTime = context.queryParams().get("updateTime");
+            if (updateTime == null || updateTime.isBlank()) {
+                return noteService.find();
+            }
+            return noteService.findUpdatedSince(LocalDateTime.parse(
+                updateTime, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+            ));
+        });
 
         router.post("/note").respond(context ->
             noteService.save(context.body().asPojo(Note.class))

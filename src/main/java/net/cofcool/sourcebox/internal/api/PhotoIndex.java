@@ -8,6 +8,8 @@ import net.cofcool.sourcebox.internal.api.entity.SmartAlbum;
 import net.cofcool.sourcebox.util.VertxUtils;
 
 import java.io.File;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 
 public class PhotoIndex {
     public static Router buildRouter(Vertx vertx) {
@@ -30,15 +32,30 @@ public class PhotoIndex {
         router.post("/albums/:id/scan").respond(r -> service.scan(r.body().asJsonObject()
             .put("albumId", r.pathParam("id"))));
 
-        router.get("/exportAll").respond(r ->
-            Future.all(
-                service.findAlbums(),
-                service.findAllPhotos(),
-                service.findSmartAlbums()
+        router.get("/exportAll").respond(r -> {
+            String updateTime = r.queryParams().get("updateTime");
+            if (updateTime == null || updateTime.isBlank()) {
+                return Future.all(
+                    service.findAlbums(),
+                    service.findAllPhotos(),
+                    service.findSmartAlbums()
+                ).map(result -> new io.vertx.core.json.JsonObject()
+                    .put("albums", result.resultAt(0))
+                    .put("photos", result.resultAt(1))
+                    .put("smartAlbums", result.resultAt(2)));
+            }
+            LocalDateTime since = LocalDateTime.parse(
+                updateTime, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+            );
+            return Future.all(
+                service.findAlbumsUpdatedSince(since),
+                service.findPhotosUpdatedSince(since),
+                service.findSmartAlbumsUpdatedSince(since)
             ).map(result -> new io.vertx.core.json.JsonObject()
                 .put("albums", result.resultAt(0))
                 .put("photos", result.resultAt(1))
-                .put("smartAlbums", result.resultAt(2))));
+                .put("smartAlbums", result.resultAt(2)));
+        });
 
         router.get("/statistics/summary").respond(r -> service.findStatistics(
             r.queryParam("year").stream().findFirst().orElse(null),

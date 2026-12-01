@@ -133,7 +133,7 @@ public class BookRecord extends BaseRecord {
 
                     LocalDateTime now = LocalDateTime.now();
                     return ActionRecord.builder()
-                        .name(name)
+                        .name(FilenameUtils.getName(name))
                         .type(Type.book.name())
                         .category(category)
                         .state(ActionState.todo.name())

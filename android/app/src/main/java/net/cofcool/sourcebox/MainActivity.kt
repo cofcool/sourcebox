@@ -993,7 +993,9 @@ private fun ServerToolsScreen(
     onSelectTool: (ToolInfo) -> Unit
 ) {
     Column(
-        modifier.fillMaxSize().padding(16.dp),
+        modifier
+            .fillMaxSize()
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
@@ -1008,7 +1010,9 @@ private fun ServerToolsScreen(
             EmptyState("请检查连接设置和服务状态。")
         } else {
             Column(
-                Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 vm.tools.filterNot {
@@ -1209,14 +1213,18 @@ private fun StatisticsScreen(
         }
 
         if (loading && statistics == null) {
-            Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier
+                .fillMaxWidth()
+                .padding(24.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
         } else {
             statistics?.let { result ->
                 Card(Modifier.fillMaxWidth()) {
                     Row(
-                        Modifier.fillMaxWidth().padding(16.dp),
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1335,7 +1343,9 @@ private fun PhotosScreen(
         }
     }
 
-    Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(modifier
+        .fillMaxSize()
+        .padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (selectedAlbum == null) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("相册", modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
@@ -1375,7 +1385,9 @@ private fun PhotosScreen(
                 ) {
                     items(photos, key = { it.id }) { photo ->
                         Card(onClick = { onOpenPhoto(selectedAlbum!!, photo) },
-                            modifier = Modifier.fillMaxWidth().aspectRatio(1f)) {
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)) {
                             AsyncImage(
                                 model = vm.photoThumbnailUrl(photo.id),
                                 contentDescription = photo.fileName,
@@ -1493,7 +1505,10 @@ private fun PhotoBackupScreen(
     }
 
     Column(
-        modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
+        modifier
+            .fillMaxSize()
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Card(Modifier.fillMaxWidth()) {
@@ -1715,7 +1730,8 @@ private fun PhotoDetailScreen(
                     onDragEnd = {
                         val currentIndex = albumPhotos.indexOfFirst { it.id == photo.id }
                         if (currentIndex >= 0 && kotlin.math.abs(horizontalDrag) >= swipeThreshold) {
-                            val nextIndex = if (horizontalDrag < 0) currentIndex + 1 else currentIndex - 1
+                            val nextIndex =
+                                if (horizontalDrag < 0) currentIndex + 1 else currentIndex - 1
                             albumPhotos.getOrNull(nextIndex)?.let(onPhotoChange)
                         }
                         horizontalDrag = 0f
@@ -2165,7 +2181,10 @@ private fun RecordCreateScreen(
     }
 
     Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         OutlinedTextField(
@@ -2605,8 +2624,17 @@ private fun ActionSearchBookCard(action: ActionRecord, onClick: () -> Unit) {
                 Text(if (action.category == "comic") "漫画" else "电子书")
             }
             action.remark?.split(';')?.forEach { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1) }
-            action.labels?.takeIf(String::isNotBlank)?.let {
-                Text(it, style = MaterialTheme.typography.labelSmall)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                action.labels?.takeIf(String::isNotBlank)?.let {
+                    Text("type: $it", style = MaterialTheme.typography.labelSmall)
+                }
+                action.device?.let {
+                    Text("device: $it", style = MaterialTheme.typography.labelSmall)
+                }
             }
         }
     }
@@ -2640,7 +2668,10 @@ private fun HabitBoardScreen(
     }
 
     Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (visibleHabits.isEmpty()) {
@@ -2653,7 +2684,9 @@ private fun HabitBoardScreen(
             )
         } else {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Spacer(Modifier.weight(1f))
@@ -2791,7 +2824,10 @@ private fun BookRecordScreen(
     }
 
     Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (vm.books.isEmpty()) {
@@ -2832,7 +2868,12 @@ private fun BookRecordScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            book.labels?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
+                            book.labels?.takeIf(String::isNotBlank)?.let {
+                                Text("type: $it", style = MaterialTheme.typography.labelSmall)
+                            }
+                            book.device?.let {
+                                Text("device: $it", style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
                 }
@@ -2858,7 +2899,10 @@ private fun BookRecordScreen(
 @Composable
 private fun BookDetailScreen(book: ActionRecord, modifier: Modifier) {
     Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(book.name, style = MaterialTheme.typography.headlineSmall)
@@ -2866,6 +2910,7 @@ private fun BookDetailScreen(book: ActionRecord, modifier: Modifier) {
         book.remark?.takeIf(String::isNotBlank)?.split(";")?.forEach { line ->
             Text(line, style = MaterialTheme.typography.bodyMedium)
         }
+        book.device?.takeIf(String::isNotBlank)?.let { Text("设备：$it") }
         book.labels?.takeIf(String::isNotBlank)?.let { Text("标签：$it") }
         book.start?.takeIf(String::isNotBlank)?.let { Text("开始：$it") }
         book.end?.takeIf(String::isNotBlank)?.let { Text("结束：$it") }
@@ -2891,7 +2936,10 @@ private fun HabitCreateScreen(
     var targetType by remember { mutableStateOf("AtLeast") }
 
     Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Card(Modifier.fillMaxWidth()) {
@@ -3053,12 +3101,17 @@ private fun HabitDetailsScreen(
     val validTarget = category != "value" || targetValue.toIntOrNull() != null
 
     Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (habit == null) {
             if (busy) {
-                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier
+                    .fillMaxWidth()
+                    .padding(32.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
             } else {
@@ -3406,7 +3459,9 @@ private fun HabitCalendar(
     val chartGridColor = MaterialTheme.colorScheme.outlineVariant
 
     Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier
+            .fillMaxWidth()
+            .padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -3445,7 +3500,10 @@ private fun HabitCalendar(
                 Row(Modifier.fillMaxWidth()) {
                     week.forEach { date ->
                         if (date == null) {
-                            Spacer(Modifier.weight(1f).height(48.dp).padding(2.dp))
+                            Spacer(Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .padding(2.dp))
                         } else {
                             val entry = entriesByDate[date]
                             val achieved = entry != null && if (isValueHabit) {
@@ -3466,7 +3524,8 @@ private fun HabitCalendar(
                             }
                             val foreground = if (achieved) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                             Column(
-                                Modifier.weight(1f)
+                                Modifier
+                                    .weight(1f)
                                     .padding(2.dp)
                                     .heightIn(min = 48.dp)
                                     .background(background, shape)
@@ -3537,7 +3596,9 @@ private fun HabitCalendar(
                 style = MaterialTheme.typography.bodyMedium
             )
             Canvas(
-                modifier = Modifier.fillMaxWidth().height(150.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(150.dp)
             ) {
                 if (chartValues.isEmpty()) return@Canvas
                 val left = 8.dp.toPx()
@@ -3606,15 +3667,21 @@ private fun HabitCalendar(
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(Modifier.size(12.dp).background(Color(0xFF1976D2), RoundedCornerShape(3.dp)))
+                    Box(Modifier
+                        .size(12.dp)
+                        .background(Color(0xFF1976D2), RoundedCornerShape(3.dp)))
                     Text(if (isValueHabit) "达标" else "已完成", style = MaterialTheme.typography.labelSmall)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(Modifier.size(12.dp).background(Color(0xFFE7E9ED), RoundedCornerShape(3.dp)))
+                    Box(Modifier
+                        .size(12.dp)
+                        .background(Color(0xFFE7E9ED), RoundedCornerShape(3.dp)))
                     Text("未达标", style = MaterialTheme.typography.labelSmall)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(Modifier.size(12.dp).background(Color(0xFFBBDEFB), RoundedCornerShape(3.dp)))
+                    Box(Modifier
+                        .size(12.dp)
+                        .background(Color(0xFFBBDEFB), RoundedCornerShape(3.dp)))
                     Text("无需打卡", style = MaterialTheme.typography.labelSmall)
                 }
             }
@@ -4183,13 +4250,17 @@ private fun ChecklistItem(
     val displayContent = checklist.content +
         if (checklist.last > 0 && !isTodo) " (${checklist.first}-${checklist.last})" else ""
     Card(
-        Modifier.fillMaxWidth().combinedClickable(
-            onClick = {},
-            onLongClick = onLongClick
-        )
+        Modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = {},
+                onLongClick = onLongClick
+            )
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (isTodo) {
@@ -4454,15 +4525,22 @@ private fun TimerRulesScreen(
         }
     } else {
         Column(
-            modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             vm.timerRules.forEach { rule ->
                 Card(
-                    Modifier.fillMaxWidth().clickable { onSelectRule(rule) }
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelectRule(rule) }
                 ) {
                     Column(
-                        Modifier.fillMaxWidth().padding(16.dp),
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(rule.name, style = MaterialTheme.typography.titleMedium)
@@ -4491,7 +4569,10 @@ private fun TimerScreen(
     var breakInput by remember(rule) { mutableStateOf(initialSettings.breakMinutes.toString()) }
 
     Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
@@ -4630,13 +4711,17 @@ private fun FilesTextEditorScreen(
     }
 
     Column(
-        modifier.fillMaxSize().padding(16.dp),
+        modifier
+            .fillMaxSize()
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         OutlinedTextField(
             value = content,
             onValueChange = { content = it },
-            modifier = Modifier.fillMaxWidth().weight(1f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
             label = { Text("文本内容") },
             placeholder = { Text("在此输入文本") },
             enabled = loaded && !saving && !vm.busy
@@ -4725,7 +4810,10 @@ private fun FilesScreen(
     }
 
     Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Icon(
@@ -4870,9 +4958,14 @@ private fun FilesScreen(
                 Text("文件列表 (${downloadState.files.size})", style = MaterialTheme.typography.titleSmall)
                 downloadState.files.forEach { remoteFile ->
                     Row(
-                        modifier = Modifier.fillMaxWidth().clickable(enabled = !vm.busy) {
-                            vm.toggleLanShareDownloadFile(remoteFile, remoteFile !in downloadState.selectedFiles)
-                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !vm.busy) {
+                                vm.toggleLanShareDownloadFile(
+                                    remoteFile,
+                                    remoteFile !in downloadState.selectedFiles
+                                )
+                            },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Checkbox(

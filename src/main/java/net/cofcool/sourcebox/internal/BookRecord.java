@@ -69,7 +69,8 @@ public class BookRecord extends BaseRecord {
         return super.config()
             .arg(new Arg("syncPath", null, "book folder path", false, "./books"))
             .arg(new Arg("syncFolder", "false", "when bookSync, sync folders instead of files", false, "true"))
-            .arg(new Arg("syncCategory", "ebook", "book category, comic or ebook", false, "comic"));
+            .arg(new Arg("syncCategory", "ebook", "book category, comic or ebook", false, "comic"))
+            .arg(new Arg("syncDevice", null, "folder device", false, null));
     }
 
     protected void runTui() throws Exception {
@@ -94,7 +95,7 @@ public class BookRecord extends BaseRecord {
             throw new IllegalArgumentException("sync path must be a directory: " + root);
         }
 
-        List<ActionRecord> records = scanBooks(root, folders, category);
+        List<ActionRecord> records = scanBooks(root, folders, category, args.readArg("syncDevice").val());
         if (records.isEmpty()) {
             return "No book entries found under " + root;
         }
@@ -104,7 +105,7 @@ public class BookRecord extends BaseRecord {
         return "Synced " + records.size() + " book entries and saved "+ size;
     }
 
-    static List<ActionRecord> scanBooks(Path root, boolean folders, String category) throws IOException {
+    static List<ActionRecord> scanBooks(Path root, boolean folders, String category, String device) throws IOException {
         try (var paths = Files.walk(root)) {
             return paths
                 .filter(path -> !path.equals(root))
@@ -124,7 +125,7 @@ public class BookRecord extends BaseRecord {
                         } else {
                             remark = "path: " + root.relativize(path).toString()
                                 .replace(File.separatorChar, '/')
-                                + "\n" +
+                                + ";" +
                                 "size: " + DataSize.of(String.valueOf(Files.size(path)));
                         }
                     } catch (IOException e) {
@@ -136,6 +137,7 @@ public class BookRecord extends BaseRecord {
                         .name(FilenameUtils.getName(name))
                         .type(Type.book.name())
                         .category(category)
+                        .device(device)
                         .state(ActionState.todo.name())
                         .remark(remark)
                         .labels(folders || extension.isBlank() ? null : extension)

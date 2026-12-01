@@ -132,6 +132,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
@@ -228,7 +229,7 @@ private val pages = listOf(
 )
 
 private val moreToolPages = setOf(
-    "timer", "files", "files-download", "books", "photos", "photo-detail", "photo-backup",
+    "timer", "files", "files-download", "books", "book-detail", "photos", "photo-detail", "photo-backup",
     "settings", "server-tools", "statistics"
 )
 
@@ -245,17 +246,19 @@ private fun SourceboxApp(
     var selectedRecord by remember { mutableStateOf<ActionRecord?>(null) }
     var selectedTimerRule by remember { mutableStateOf<ActionRecord?>(null) }
     var isTimerRuleDetail by remember { mutableStateOf(false) }
+    var selectedBook by remember { mutableStateOf<ActionRecord?>(null) }
     var selectedTodo by remember { mutableStateOf<TodoRecord?>(null) }
     var selectedHabit by remember { mutableStateOf<ActionRecord?>(null) }
     var selectedPhotoAlbum by remember { mutableStateOf<PhotoAlbum?>(null) }
     var selectedPhoto by remember { mutableStateOf<PhotoRecord?>(null) }
     var todoReturnPage by remember { mutableStateOf("todos") }
+    var bookReturnPage by remember { mutableStateOf("books") }
+    var actionSearchReturnPage by remember { mutableStateOf("tools") }
+    var actionSearchFixedType by remember { mutableStateOf<String?>(null) }
     var habitReturnPage by remember { mutableStateOf("habits") }
     var showArchivedHabits by remember { mutableStateOf(false) }
     var showCompletedTodos by remember { mutableStateOf(false) }
     var recordReturnPage by remember { mutableStateOf("task") }
-    var appliedCategory by remember { mutableStateOf<String?>(null) }
-    var appliedLabel by remember { mutableStateOf<String?>(null) }
     var settingsUrl by remember { mutableStateOf(vm.baseUrl) }
     var settingsUser by remember { mutableStateOf(vm.username) }
     var settingsPassword by remember { mutableStateOf(vm.password) }
@@ -286,6 +289,12 @@ private fun SourceboxApp(
             notificationPermissionLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
         }
     }
+    fun openActionSearch(type: String?) {
+        actionSearchReturnPage = page
+        actionSearchFixedType = type
+        page = "action-search"
+    }
+
     fun navigateBack() {
         page = when (page) {
             "files-download" -> "files"
@@ -306,6 +315,8 @@ private fun SourceboxApp(
             "habit-create" -> "habits"
             "todo-detail" -> todoReturnPage
             "todo-create" -> "todos"
+            "book-detail" -> bookReturnPage
+            "action-search" -> actionSearchReturnPage
             "timer" -> if (isTimerRuleDetail) {
                 isTimerRuleDetail = false
                 "timer"
@@ -370,6 +381,15 @@ private fun SourceboxApp(
                                 } else {
                                     "番茄钟"
                                 }
+                                "book-detail" -> selectedBook?.name ?: "书籍详情"
+                                "action-search" -> actionSearchFixedType?.let {
+                                    when (it) {
+                                        "todo" -> "搜索待办"
+                                        "record" -> "搜索记录"
+                                        "book" -> "搜索书籍"
+                                        else -> "搜索行动"
+                                    }
+                                } ?: "搜索行动"
                                 "files" -> "文件工具"
                                 "files-text-editor" -> "文本编辑"
                                 "files-download" -> "下载共享文件"
@@ -390,6 +410,9 @@ private fun SourceboxApp(
                     },
                     actions = {
                         when (page) {
+                            "tools" -> IconButton(onClick = { openActionSearch(null) }) {
+                                Icon(Icons.Default.Search, contentDescription = "搜索行动")
+                            }
                             "photos" -> IconButton(onClick = { page = "photo-backup" }) {
                                 Icon(Icons.Default.Backup, contentDescription = "自动备份")
                             }
@@ -415,8 +438,16 @@ private fun SourceboxApp(
                                     )
                                 }
                             }
-                            "task" -> IconButton(onClick = { page = "record-create" }) {
-                                Icon(Icons.Default.Add, contentDescription = "添加任务")
+                            "task" -> {
+                                IconButton(onClick = { openActionSearch("record") }) {
+                                    Icon(Icons.Default.Search, contentDescription = "搜索记录")
+                                }
+                                IconButton(onClick = { page = "record-create" }) {
+                                    Icon(Icons.Default.Add, contentDescription = "添加任务")
+                                }
+                            }
+                            "books" -> IconButton(onClick = { openActionSearch("book") }) {
+                                Icon(Icons.Default.Search, contentDescription = "搜索书籍")
                             }
                             "files" -> IconButton(onClick = { page = "files-text-editor" }) {
                                 Icon(Icons.Default.Edit, contentDescription = "文本编辑")
@@ -433,6 +464,9 @@ private fun SourceboxApp(
                                 }
                             }
                             "todos" -> {
+                                IconButton(onClick = { openActionSearch("todo") }) {
+                                    Icon(Icons.Default.Search, contentDescription = "搜索待办")
+                                }
                                 IconButton(onClick = { showCompletedTodos = !showCompletedTodos }) {
                                     Icon(
                                         if (showCompletedTodos) Icons.Default.Unarchive else Icons.Default.Archive,
@@ -472,7 +506,8 @@ private fun SourceboxApp(
             bottomBar = {
                 if (page !in setOf(
                         "record-detail", "record-create", "habit-detail", "habit-create",
-                        "todo-detail", "todo-create", "files-text-editor", "photo-detail"
+                        "todo-detail", "todo-create", "book-detail", "action-search",
+                        "files-text-editor", "photo-detail"
                     ) && !(page == "timer" && isTimerRuleDetail)
                 ) {
                     NavigationBar {
@@ -620,7 +655,7 @@ private fun SourceboxApp(
                         checklists = vm.recordChecklists,
                         busy = vm.busy,
                         onRecordChange = { selectedRecord = it },
-                        onSave = { vm.saveRecord(record, "", 1, appliedCategory, appliedLabel) },
+                        onSave = { vm.saveRecord(record, "", 1) },
                         onAddComment = { vm.addRecordComment(record.id, it) },
                         onAddChecklist = { content, first, last ->
                             vm.saveRecordChecklist(
@@ -646,8 +681,6 @@ private fun SourceboxApp(
                     onShareConsumed = onShareConsumed,
                     onCancel = { page = "task" },
                     onCreated = {
-                        appliedCategory = null
-                        appliedLabel = null
                         page = "task"
                     }
                 )
@@ -667,15 +700,8 @@ private fun SourceboxApp(
                     )
                 }
                 "task" -> RecordBoardScreen(
-                    vm,
-                    Modifier.padding(padding),
-                    appliedCategory = appliedCategory,
-                    appliedLabel = appliedLabel,
-                    onCreateRecord = { page = "record-create" },
-                    onFilterChanged = { category, label ->
-                        appliedCategory = category
-                        appliedLabel = label
-                    },
+                    vm = vm,
+                    modifier = Modifier.padding(padding),
                     onOpenRecord = {
                         selectedRecord = it
                         recordReturnPage = "task"
@@ -696,7 +722,12 @@ private fun SourceboxApp(
                 )
                 "books" -> BookRecordScreen(
                     vm = vm,
-                    modifier = Modifier.padding(padding)
+                    modifier = Modifier.padding(padding),
+                    onOpenBook = {
+                        selectedBook = it
+                        bookReturnPage = "books"
+                        page = "book-detail"
+                    }
                 )
                 "todos" -> TodosScreen(
                     vm = vm,
@@ -706,6 +737,34 @@ private fun SourceboxApp(
                         todoReturnPage = "todos"
                         selectedTodo = it
                         page = "todo-detail"
+                    }
+                )
+                "book-detail" -> selectedBook?.let { book ->
+                    BookDetailScreen(book, Modifier.padding(padding))
+                }
+                "action-search" -> ActionSearchScreen(
+                    vm = vm,
+                    modifier = Modifier.padding(padding),
+                    fixedType = actionSearchFixedType,
+                    onOpenAction = { action ->
+                        when (action.type) {
+                            "todo" -> {
+                                selectedTodo = action.toTodoRecord()
+                                todoReturnPage = "action-search"
+                                page = "todo-detail"
+                            }
+                            "record" -> {
+                                selectedRecord = action
+                                recordReturnPage = "action-search"
+                                vm.loadRecordDetails(action)
+                                page = "record-detail"
+                            }
+                            "book" -> {
+                                selectedBook = action
+                                bookReturnPage = "action-search"
+                                page = "book-detail"
+                            }
+                        }
                     }
                 )
                 "todo-detail" -> selectedTodo?.let { todo ->
@@ -1886,6 +1945,19 @@ private fun todoScheduleConfig(refs: String?): Pair<String, String> {
     return match.groupValues[1] to match.groupValues[2]
 }
 
+private fun ActionRecord.toTodoRecord() = TodoRecord(
+    id = id,
+    name = name,
+    state = state,
+    remark = remark,
+    type = type,
+    category = category,
+    refs = refs,
+    start = start,
+    end = end,
+    createTime = createTime
+)
+
 private fun TodoRecord.withTodoSchedule(count: Int, unit: String): TodoRecord {
     val otherRefs = refs.orEmpty()
         .split(";")
@@ -2151,37 +2223,12 @@ private fun RecordCreateScreen(
 private fun RecordBoardScreen(
     vm: ToolboxViewModel,
     modifier: Modifier,
-    appliedCategory: String?,
-    appliedLabel: String?,
-    onCreateRecord: () -> Unit,
-    onFilterChanged: (String?, String?) -> Unit,
     onOpenRecord: (ActionRecord) -> Unit
 ) {
-    var query by remember { mutableStateOf("") }
-    var appliedQuery by remember { mutableStateOf("") }
-    var categoryFilter by remember(appliedCategory) { mutableStateOf(appliedCategory.orEmpty()) }
-    var stateFilter by remember { mutableStateOf("") }
-    var appliedState by remember { mutableStateOf("") }
-    var startYearFilter by remember { mutableStateOf("") }
-    var appliedStartYear by remember { mutableStateOf("") }
-    var endYearFilter by remember { mutableStateOf("") }
-    var appliedEndYear by remember { mutableStateOf("") }
     var page by remember { mutableStateOf(1) }
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val years = remember {
-        (2019..java.time.Year.now().value).map { it.toString() }
-    }
 
-    LaunchedEffect(appliedQuery, appliedCategory, appliedLabel, appliedState, appliedStartYear, appliedEndYear, page) {
-        vm.refreshRecords(
-            appliedQuery,
-            page,
-            appliedCategory,
-            appliedLabel,
-            appliedState.takeIf(String::isNotBlank),
-            appliedStartYear.toIntOrNull(),
-            appliedEndYear.toIntOrNull()
-        )
+    LaunchedEffect(page) {
+        vm.refreshRecords(page = page)
     }
     LaunchedEffect(Unit) {
         vm.refreshRecordCategories()
@@ -2193,77 +2240,8 @@ private fun RecordBoardScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.weight(1f),
-                label = { Text("按名称搜索") },
-                placeholder = { Text("输入名称") },
-                singleLine = true
-            )
-            IconButton(
-                onClick = {
-                    keyboardController?.hide()
-                    appliedQuery = query.trim()
-                    onFilterChanged(categoryFilter.takeIf(String::isNotBlank), null)
-                    appliedState = stateFilter
-                    appliedStartYear = startYearFilter
-                    appliedEndYear = endYearFilter
-                    page = 1
-                },
-                enabled = !vm.busy
-            ) { Icon(Icons.Default.Search, contentDescription = "查询记录") }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            RecordFilterDropdown(
-                title = "状态",
-                selected = stateFilter,
-                options = listOf(
-                    "" to "全部",
-                    "todo" to "待办",
-                    "doing" to "进行中",
-                    "done" to "已完成",
-                    "cancel" to "已取消"
-                ),
-                modifier = Modifier.weight(1f),
-                onSelected = { stateFilter = it }
-            )
-            RecordFilterDropdown(
-                title = "分类",
-                selected = categoryFilter,
-                options = listOf("" to "全部") + vm.recordCategories.map { it to it },
-                modifier = Modifier.weight(1f),
-                onSelected = { categoryFilter = it }
-            )
-            RecordFilterDropdown(
-                title = "开始",
-                selected = startYearFilter,
-                options = listOf("" to "全部") + years.map { it to it },
-                modifier = Modifier.weight(1f),
-                onSelected = { startYearFilter = it }
-            )
-            RecordFilterDropdown(
-                title = "结束",
-                selected = endYearFilter,
-                options = listOf("" to "全部") + years.map { it to it },
-                modifier = Modifier.weight(1f),
-                onSelected = { endYearFilter = it }
-            )
-        }
-
         if (vm.records.isEmpty()) {
-            EmptyState(
-                if (
-                    appliedQuery.isNotBlank() || appliedCategory != null || appliedLabel != null ||
-                    appliedState.isNotBlank() || appliedStartYear.isNotBlank() || appliedEndYear.isNotBlank()
-                ) {
-                    "没有匹配的记录"
-                } else {
-                    "还没有记录，添加一条开始使用"
-                }
-            )
+            EmptyState("还没有记录，点击右上角添加开始使用")
         } else {
             vm.records.forEach { record ->
                 Card(
@@ -2300,23 +2278,13 @@ private fun RecordBoardScreen(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             record.category?.takeIf(String::isNotBlank)?.let {
-                                AssistChipLabel(it) {
-                                    query = ""
-                                    appliedQuery = ""
-                                    onFilterChanged(it, null)
-                                    page = 1
-                                }
+                                Text(it, style = MaterialTheme.typography.labelSmall)
                             }
                             record.labels.orEmpty().split(",").map(String::trim)
                                 .filter(String::isNotBlank)
                                 .take(3)
                                 .forEach { label ->
-                                    AssistChipLabel(label) {
-                                        query = ""
-                                        appliedQuery = ""
-                                        onFilterChanged(null, label)
-                                        page = 1
-                                    }
+                                    Text("#$label", style = MaterialTheme.typography.labelSmall)
                                 }
                         }
                         Text(record.start?.take(10) ?: "未设置日期", style = MaterialTheme.typography.labelSmall)
@@ -2333,7 +2301,7 @@ private fun RecordBoardScreen(
             OutlinedButton(onClick = { if (page > 1) page-- }, enabled = page > 1 && !vm.busy) {
                 Text("上一页")
             }
-            Text("第 $page 页 · ${vm.records.size} 条")
+            Text("第 $page 页 · ${vm.records.size} 条（每页 15 条）")
             OutlinedButton(onClick = { page++ }, enabled = vm.recordHasNextPage && !vm.busy) {
                 Text("下一页")
             }
@@ -2368,6 +2336,266 @@ private fun RecordFilterDropdown(
             }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ActionSearchScreen(
+    vm: ToolboxViewModel,
+    modifier: Modifier,
+    fixedType: String?,
+    onOpenAction: (ActionRecord) -> Unit
+) {
+    var typeFilter by remember(fixedType) { mutableStateOf(fixedType.orEmpty()) }
+    var category by remember(fixedType) { mutableStateOf("") }
+    var state by remember(fixedType) { mutableStateOf("") }
+    var startDate by remember(fixedType) { mutableStateOf("") }
+    var endDate by remember(fixedType) { mutableStateOf("") }
+    var query by remember(fixedType) { mutableStateOf("") }
+    val selectedType = fixedType ?: typeFilter.takeIf(String::isNotBlank)
+
+    LaunchedEffect(selectedType) {
+        vm.refreshActionSearchOptions(selectedType)
+    }
+    LaunchedEffect(fixedType) {
+        vm.searchActions(fixedType, null, null, null, null, "")
+    }
+
+    fun submitSearch() {
+        vm.searchActions(
+            selectedType,
+            category.takeIf(String::isNotBlank),
+            state.takeIf(String::isNotBlank),
+            startDate.takeIf(String::isNotBlank),
+            endDate.takeIf(String::isNotBlank),
+            query
+        )
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (fixedType == null) {
+                    RecordFilterDropdown(
+                        title = "类型",
+                        selected = typeFilter,
+                        options = listOf(
+                            "" to "全部类型",
+                            "record" to "记录",
+                            "todo" to "待办",
+                            "book" to "书籍"
+                        ),
+                        onSelected = {
+                            typeFilter = it
+                            category = ""
+                            state = ""
+                        }
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RecordFilterDropdown(
+                        title = "分类",
+                        selected = category,
+                        options = listOf("" to "全部分类") +
+                            vm.actionSearchCategories.map { it to it },
+                        modifier = Modifier.weight(1f),
+                        onSelected = { category = it }
+                    )
+                    RecordFilterDropdown(
+                        title = "状态",
+                        selected = state,
+                        options = listOf("" to "全部状态") +
+                            vm.actionSearchStates.map { value -> value to actionStateLabel(value) },
+                        modifier = Modifier.weight(1f),
+                        onSelected = { state = it }
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SearchDateFilter(
+                        label = "开始日期",
+                        value = startDate,
+                        modifier = Modifier.weight(1f),
+                        onValueChange = { startDate = it }
+                    )
+                    SearchDateFilter(
+                        label = "结束日期",
+                        value = endDate,
+                        modifier = Modifier.weight(1f),
+                        onValueChange = { endDate = it }
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("名称搜索 / #标签搜索") },
+                        placeholder = { Text("输入名称，或以 # 开头搜索标签") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search)
+                    )
+                    IconButton(onClick = ::submitSearch, enabled = !vm.busy) {
+                        Icon(Icons.Default.Search, contentDescription = "搜索")
+                    }
+                }
+                Text(
+                    "共 ${vm.actionSearchResults.size} 条",
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+        }
+        if (vm.actionSearchResults.isEmpty()) {
+            item { EmptyState("没有匹配的行动") }
+        } else {
+            items(vm.actionSearchResults, key = { "${it.type}:${it.id}" }) { action ->
+                when (action.type) {
+                    "todo" -> {
+                        val todo = action.toTodoRecord()
+                        TodoCard(
+                            todo = todo,
+                            onComplete = { vm.completeTodo(todo) },
+                            completed = action.state != "todo",
+                            onClick = { onOpenAction(action) }
+                        )
+                    }
+                    "book" -> ActionSearchBookCard(action, onClick = { onOpenAction(action) })
+                    else -> ActionSearchRecordCard(action, onClick = { onOpenAction(action) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+private fun SearchDateFilter(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    onValueChange: (String) -> Unit
+) {
+    var showDatePicker by remember(value) { mutableStateOf(false) }
+    val initialDateMillis = remember(value) {
+        runCatching { LocalDate.parse(value) }.getOrElse { LocalDate.now() }
+            .atStartOfDay(java.time.ZoneOffset.UTC)
+            .toInstant()
+            .toEpochMilli()
+    }
+
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(
+            onClick = { showDatePicker = true },
+            modifier = Modifier.weight(1f)
+        ) {
+            Text("$label\n${value.ifBlank { "不限" }}", maxLines = 2)
+        }
+        if (value.isNotBlank()) {
+            TextButton(onClick = { onValueChange("") }) {
+                Text("清除")
+            }
+        }
+    }
+
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialDateMillis)
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    val millis = datePickerState.selectedDateMillis
+                    if (millis != null) {
+                        onValueChange(
+                            java.time.Instant.ofEpochMilli(millis)
+                                .atZone(java.time.ZoneOffset.UTC)
+                                .toLocalDate()
+                                .toString()
+                        )
+                    }
+                    showDatePicker = false
+                }) {
+                    Text("确定")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text("取消")
+                }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+}
+
+@Composable
+private fun ActionSearchRecordCard(action: ActionRecord, onClick: () -> Unit) {
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    action.name,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(actionStateLabel(action.state), color = MaterialTheme.colorScheme.primary)
+            }
+            action.remark?.takeIf(String::isNotBlank)?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                action.category?.takeIf(String::isNotBlank)?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall)
+                }
+                action.labels.orEmpty().split(',').map(String::trim)
+                    .filter(String::isNotBlank)
+                    .take(3)
+                    .forEach { Text("#$it", style = MaterialTheme.typography.labelSmall) }
+            }
+            Text(action.start?.take(10) ?: "未设置日期", style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
+private fun ActionSearchBookCard(action: ActionRecord, onClick: () -> Unit) {
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    action.name,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(if (action.category == "comic") "漫画" else "电子书")
+            }
+            action.remark?.split(';')?.forEach { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1) }
+            action.labels?.takeIf(String::isNotBlank)?.let {
+                Text(it, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+private fun actionStateLabel(state: String): String = when (state) {
+    "todo" -> "待办"
+    "doing" -> "进行中"
+    "done" -> "已完成"
+    "cancel" -> "已取消"
+    else -> state
 }
 
 @Composable
@@ -2531,77 +2759,27 @@ private fun HabitBoardScreen(
 @Composable
 private fun BookRecordScreen(
     vm: ToolboxViewModel,
-    modifier: Modifier
+    modifier: Modifier,
+    onOpenBook: (ActionRecord) -> Unit
 ) {
-    var query by remember { mutableStateOf("") }
-    var appliedQuery by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf("") }
-    var categoryMenuOpen by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf(1) }
-    val keyboardController = LocalSoftwareKeyboardController.current
 
-    LaunchedEffect(appliedQuery, category, page) {
-        vm.refreshBooks(appliedQuery, category, page)
+    LaunchedEffect(page) {
+        vm.refreshBooks(page = page)
     }
 
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.weight(1f),
-                label = { Text("按书名搜索") },
-                placeholder = { Text("输入书名") },
-                singleLine = true
-            )
-            IconButton(
-                onClick = {
-                    keyboardController?.hide()
-                    appliedQuery = query.trim()
-                    page = 1
-                },
-                enabled = !vm.busy
-            ) {
-                Icon(Icons.Default.Search, contentDescription = "查询书籍")
-            }
-        }
-
-        Box {
-            OutlinedButton(onClick = { categoryMenuOpen = true }, enabled = !vm.busy) {
-                Text(when (category) {
-                    "ebook" -> "类别：电子书"
-                    "comic" -> "类别：漫画"
-                    else -> "全部类别"
-                })
-            }
-            DropdownMenu(
-                expanded = categoryMenuOpen,
-                onDismissRequest = { categoryMenuOpen = false }
-            ) {
-                listOf("" to "全部类别", "ebook" to "电子书", "comic" to "漫画").forEach { (value, label) ->
-                    DropdownMenuItem(
-                        text = { Text(label) },
-                        onClick = {
-                            category = value
-                            categoryMenuOpen = false
-                            page = 1
-                        }
-                    )
-                }
-            }
-        }
-
         if (vm.books.isEmpty()) {
-            EmptyState(
-                if (appliedQuery.isNotBlank() || category.isNotBlank()) "没有匹配的书籍记录"
-                else "还没有书籍记录"
-            )
+            EmptyState("还没有书籍记录")
         } else {
             vm.books.forEach { book ->
-                Card(Modifier.fillMaxWidth()) {
+                Card(
+                    onClick = { onOpenBook(book) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Column(
                         Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -2647,11 +2825,29 @@ private fun BookRecordScreen(
             OutlinedButton(onClick = { if (page > 1) page-- }, enabled = page > 1 && !vm.busy) {
                 Text("上一页")
             }
-            Text("第 $page 页 · ${vm.books.size} 条")
+            Text("第 $page 页 · ${vm.books.size} 条（每页 15 条）")
             OutlinedButton(onClick = { page++ }, enabled = vm.bookHasNextPage && !vm.busy) {
                 Text("下一页")
             }
         }
+    }
+}
+
+@Composable
+private fun BookDetailScreen(book: ActionRecord, modifier: Modifier) {
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(book.name, style = MaterialTheme.typography.headlineSmall)
+        Text(if (book.category == "comic") "漫画" else "电子书")
+        book.remark?.takeIf(String::isNotBlank)?.split(";")?.forEach { line ->
+            Text(line, style = MaterialTheme.typography.bodyMedium)
+        }
+        book.labels?.takeIf(String::isNotBlank)?.let { Text("标签：$it") }
+        book.start?.takeIf(String::isNotBlank)?.let { Text("开始：$it") }
+        book.end?.takeIf(String::isNotBlank)?.let { Text("结束：$it") }
+        book.createTime?.takeIf(String::isNotBlank)?.let { Text("创建时间：$it") }
     }
 }
 
@@ -3959,13 +4155,10 @@ private fun TodosScreen(
     showCompleted: Boolean,
     onOpenTodo: (TodoRecord) -> Unit
 ) {
-    var query by remember { mutableStateOf("") }
-    var appliedQuery by remember { mutableStateOf("") }
     var page by remember { mutableStateOf(1) }
-    val keyboardController = LocalSoftwareKeyboardController.current
 
-    LaunchedEffect(appliedQuery, page, showCompleted) {
-        vm.refreshTodos(appliedQuery, page, if (showCompleted) "done" else "todo")
+    LaunchedEffect(page, showCompleted) {
+        vm.refreshTodos(page = page, state = if (showCompleted) "todo,cancel" else "todo")
     }
     LaunchedEffect(showCompleted) {
         page = 1
@@ -3975,28 +4168,10 @@ private fun TodosScreen(
         .fillMaxSize()
         .verticalScroll(rememberScrollState())
         .padding(16.dp)) {
-        Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                query,
-                { query = it },
-                modifier = Modifier.weight(1f),
-                label = { Text(if (showCompleted) "搜索已完成" else "搜索待办") },
-                singleLine = true
-            )
-            IconButton(onClick = {
-                keyboardController?.hide()
-                appliedQuery = query.trim()
-                page = 1
-            }) {
-                Icon(Icons.Default.Search, contentDescription = "搜索")
-            }
-        }
         if (vm.todos.isEmpty()) {
             EmptyState(
                 when {
-                    appliedQuery.isNotBlank() && showCompleted -> "没有匹配的已完成事项"
-                    appliedQuery.isNotBlank() -> "没有匹配的待办事项"
-                    showCompleted -> "暂无已完成事项"
+                    showCompleted -> "暂无待办或已取消事项"
                     else -> "暂无待办事项"
                 }
             )
@@ -4025,7 +4200,7 @@ private fun TodosScreen(
             ) {
                 Text("上一页")
             }
-            Text("第 $page 页 · ${vm.todos.size} 条")
+            Text("第 $page 页 · ${vm.todos.size} 条（每页 15 条）")
             OutlinedButton(
                 onClick = { page++ },
                 enabled = vm.todoHasNextPage && !vm.busy

@@ -637,7 +637,7 @@ class SourceboxApi(context: Context) {
     suspend fun findRecordCandidates(name: String): List<ActionRecord> {
         val query = Uri.encode(name.trim())
         return json.decodeFromString(
-            request("/action?type=record&name=$query&page=1&size=10")
+            request("/action?type=record&name=$query&page=1&size=15")
         )
     }
 

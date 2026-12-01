@@ -185,6 +185,12 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         private set
     var recordHasNextPage by mutableStateOf(false)
         private set
+    var actionSearchResults by mutableStateOf<List<ActionRecord>>(emptyList())
+        private set
+    var actionSearchCategories by mutableStateOf<List<String>>(emptyList())
+        private set
+    var actionSearchStates by mutableStateOf<List<String>>(emptyList())
+        private set
     var savedRecord by mutableStateOf<ActionRecord?>(null)
         private set
     var message by mutableStateOf("")
@@ -415,6 +421,9 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         recordComments = emptyList()
         recordChecklists = emptyList()
         recordHasNextPage = false
+        actionSearchResults = emptyList()
+        actionSearchCategories = emptyList()
+        actionSearchStates = emptyList()
         savedRecord = null
         timerRules = emptyList()
         timerDailyStats = emptyList()
@@ -1152,7 +1161,7 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
 
     fun refreshTodos(query: String = "", page: Int = 1, state: String = "todo") = perform {
         require(page > 0) { "页码必须大于 0" }
-        require(state == "todo" || state == "done") { "待办状态无效" }
+        require(state == "todo" || state == "todo,cancel") { "待办状态无效" }
         currentTodoQuery = query
         currentTodoPage = page
         currentTodoState = state
@@ -1165,10 +1174,10 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
             if (query.isNotBlank()) append("&name=${java.net.URLEncoder.encode(query, "UTF-8")}")
         }
         val result = withContext(Dispatchers.IO) {
-            actionDatabase.actions("todo", actionQuery, page, 11)
+            actionDatabase.actions("todo", actionQuery, page, 16)
         }
-        todos = result.take(10).map { it.toTodoRecord() }
-        todoHasNextPage = result.size > 10
+        todos = result.take(15).map { it.toTodoRecord() }
+        todoHasNextPage = result.size > 15
     }
 
     fun addTodo(name: String, remark: String) = perform {
@@ -1329,10 +1338,10 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         }
         val localQuery = filters.joinToString("&")
         val result = withContext(Dispatchers.IO) {
-            actionDatabase.actions("record", localQuery, page, 11)
+            actionDatabase.actions("record", localQuery, page, 16)
         }
-        records = result.take(10)
-        recordHasNextPage = result.size > 10
+        records = result.take(15)
+        recordHasNextPage = result.size > 15
     }
 
     fun refreshHabits() = perform {
@@ -1352,10 +1361,31 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
             }
         }.joinToString("&")
         val result = withContext(Dispatchers.IO) {
-            actionDatabase.actions("book", filters, page, 11)
+            actionDatabase.actions("book", filters, page, 16)
         }
-        books = result.take(10)
-        bookHasNextPage = result.size > 10
+        books = result.take(15)
+        bookHasNextPage = result.size > 15
+    }
+
+    fun refreshActionSearchOptions(type: String?) = perform {
+        val options = withContext(Dispatchers.IO) {
+            actionDatabase.actionSearchCategories(type) to actionDatabase.actionSearchStates(type)
+        }
+        actionSearchCategories = options.first
+        actionSearchStates = options.second
+    }
+
+    fun searchActions(
+        type: String?,
+        category: String?,
+        state: String?,
+        startDate: String?,
+        endDate: String?,
+        query: String
+    ) = perform {
+        actionSearchResults = withContext(Dispatchers.IO) {
+            actionDatabase.searchActions(type, category, state, startDate, endDate, query)
+        }
     }
 
     fun createHabit(

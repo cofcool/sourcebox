@@ -299,9 +299,14 @@ class ActionExportDatabase(context: Context) :
             .take(50)
     }
 
-    fun actions(prefix: String, query: String, page: Int = 1, size: Int = 50): List<ActionRecord> {
+    fun actions(prefix: String, query: String, page: Int = 1, size: Int = 15): List<ActionRecord> {
         require(page > 0 && size > 0) { "page and size must be positive" }
         val parameters = parseQuery(query)
+        val stateFilter = parameters["state"]
+            ?.split(',')
+            ?.map(String::trim)
+            ?.filter(String::isNotBlank)
+            .orEmpty()
         val nameSearch = if (prefix == "record") {
             parameters["name"] ?: query.takeUnless { it.contains('=') }?.trim().orEmpty()
         } else {
@@ -312,7 +317,6 @@ class ActionExportDatabase(context: Context) :
             .filter { it.type == prefix }
             .filter { nameSearch.isBlank() || it.name.contains(nameSearch, ignoreCase = true) }
             .filter { prefix != "record" || parameters["category"].isNullOrBlank() || it.category == parameters["category"] }
-            .filter { prefix != "record" || parameters["state"].isNullOrBlank() || it.state == parameters["state"] }
             .filter {
                 prefix != "record" || parameters["startyear"].isNullOrBlank() ||
                     it.start.orEmpty().startsWith(parameters.getValue("startyear"))
@@ -328,11 +332,18 @@ class ActionExportDatabase(context: Context) :
                     }
             }
             .filter { prefix == "record" || parameters["id"].isNullOrBlank() || it.id == parameters["id"] }
-            .filter { prefix == "record" || parameters["state"].isNullOrBlank() || it.state == parameters["state"] }
+            .filter { stateFilter.isEmpty() || it.state in stateFilter }
             .filter { prefix == "record" || parameters["category"].isNullOrBlank() || it.category == parameters["category"] }
-            .sortedByDescending { it.createTime.orEmpty() }
+        val sorted = if (prefix == "todo" || prefix == "record") {
+            filtered.sortedWith(
+                compareByDescending<ActionRecord> { it.start.orEmpty() }
+                    .thenByDescending { it.createTime.orEmpty() }
+            )
+        } else {
+            filtered.sortedByDescending { it.createTime.orEmpty() }
+        }
         val offset = ((page.toLong() - 1L) * size).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        return filtered.drop(offset).take(size)
+        return sorted.drop(offset).take(size)
     }
 
     fun allActions(prefix: String, query: String = ""): List<ActionRecord> =
@@ -340,6 +351,60 @@ class ActionExportDatabase(context: Context) :
             .let { records ->
                 if (prefix == "habit") records.sortedWith(::compareHabitIndex) else records
             }
+
+    fun searchActions(
+        type: String? = null,
+        category: String? = null,
+        state: String? = null,
+        startDate: String? = null,
+        endDate: String? = null,
+        query: String = ""
+    ): List<ActionRecord> {
+        val searchText = query.trim()
+        val labelSearch = searchText.startsWith("#")
+        val term = if (labelSearch) searchText.drop(1) else searchText
+        return effectiveActionExports().values
+            .map { it.record }
+            .filter { matchesActionSearchType(it.type, type) }
+            .filter { category.isNullOrBlank() || it.category == category }
+            .filter { state.isNullOrBlank() || it.state == state }
+            .filter { startDate.isNullOrBlank() || it.start.orEmpty().startsWith(startDate) }
+            .filter { endDate.isNullOrBlank() || it.end.orEmpty().startsWith(endDate) }
+            .filter {
+                term.isBlank() || if (labelSearch) {
+                    it.labels.orEmpty().contains(term, ignoreCase = true)
+                } else {
+                    it.name.contains(term, ignoreCase = true)
+                }
+            }
+            .sortedWith(
+                compareByDescending<ActionRecord> { it.start.orEmpty() }
+                    .thenByDescending { it.createTime.orEmpty() }
+            )
+    }
+
+    fun actionSearchCategories(type: String? = null): List<String> =
+        effectiveActionExports().values
+            .map { it.record }
+            .filter { matchesActionSearchType(it.type, type) }
+            .mapNotNull { it.category?.takeIf(String::isNotBlank) }
+            .distinct()
+            .sorted()
+
+    fun actionSearchStates(type: String? = null): List<String> =
+        effectiveActionExports().values
+            .map { it.record }
+            .filter { matchesActionSearchType(it.type, type) }
+            .mapNotNull { it.state.takeIf(String::isNotBlank) }
+            .distinct()
+            .sorted()
+
+    private fun matchesActionSearchType(actionType: String, selectedType: String?): Boolean =
+        if (selectedType.isNullOrBlank()) {
+            actionType != "timer" && actionType != "habit"
+        } else {
+            actionType == selectedType
+        }
 
     fun timerDailyStatistics(): List<TimerDailyStatistic> {
         val totals = mutableMapOf<String, LongArray>()

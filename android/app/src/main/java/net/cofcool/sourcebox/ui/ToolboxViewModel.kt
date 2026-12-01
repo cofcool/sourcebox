@@ -172,6 +172,11 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
     var recordCandidates by mutableStateOf<List<ActionRecord>>(emptyList())
         private set
     private var recordCandidateQuery = ""
+    var actionReferenceNames by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+    var actionReferenceCandidates by mutableStateOf<List<ActionRecord>>(emptyList())
+        private set
+    private var actionReferenceSearchKey = ""
     private var currentTodoQuery = ""
     private var currentTodoPage = 1
     private var currentTodoState = "todo"
@@ -416,6 +421,9 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         habitRecordDetails = null
         recordCandidates = emptyList()
         recordCandidateQuery = ""
+        actionReferenceNames = emptyMap()
+        actionReferenceCandidates = emptyList()
+        actionReferenceSearchKey = ""
         recordCategories = emptyList()
         recordLabels = emptyList()
         recordComments = emptyList()
@@ -1546,6 +1554,28 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun searchActionReferences(name: String, excludedActionId: String) {
+        val query = name.trim()
+        val searchKey = "$excludedActionId:$query"
+        actionReferenceSearchKey = searchKey
+        if (query.isBlank()) {
+            actionReferenceCandidates = emptyList()
+            return
+        }
+        viewModelScope.launch {
+            val candidates = withContext(Dispatchers.IO) {
+                actionDatabase.searchActionReferences(query, excludedActionId)
+            }
+            if (actionReferenceSearchKey == searchKey) {
+                actionReferenceCandidates = candidates
+            }
+        }
+    }
+
+    fun rememberActionReference(action: ActionRecord) {
+        actionReferenceNames = actionReferenceNames + (action.id to action.name)
+    }
+
     fun deleteHabit(actionId: String, onDeleted: () -> Unit = {}) = perform(
         onSuccess = { isDirty ->
             habits = habits.filterNot { it.id == actionId }
@@ -1569,6 +1599,11 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         }
         recordComments = details.comments
         recordChecklists = details.checklists
+        actionReferenceNames = withContext(Dispatchers.IO) {
+            actionDatabase.actionReferenceNames(record.refs)
+        }
+        actionReferenceCandidates = emptyList()
+        actionReferenceSearchKey = ""
     }
 
     fun createRecord(

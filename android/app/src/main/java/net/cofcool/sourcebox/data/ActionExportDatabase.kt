@@ -455,6 +455,31 @@ class ActionExportDatabase(context: Context) :
             .sortedByDescending { it.createTime.orEmpty() }
             .take(10)
 
+    fun searchActionReferences(name: String, excludedActionId: String): List<ActionRecord> =
+        effectiveActionExports().values
+            .map { it.record }
+            .filter { it.id != excludedActionId }
+            .filter { it.name.contains(name, ignoreCase = true) }
+            .sortedWith(
+                compareBy<ActionRecord> { it.name.lowercase() }
+                    .thenBy { it.type }
+                    .thenByDescending { it.createTime.orEmpty() }
+            )
+            .take(15)
+
+    fun actionReferenceNames(refs: String?): Map<String, String> {
+        val actions = effectiveActionExports()
+        return refs.orEmpty()
+            .split(";")
+            .map(String::trim)
+            .filter { it.startsWith("action:") }
+            .map { it.substringAfter("action:").trim() }
+            .filter(String::isNotBlank)
+            .distinct()
+            .mapNotNull { id -> actions[id]?.record?.name?.let { id to it } }
+            .toMap()
+    }
+
     fun actionCategories(): List<String> =
         actionTypes().types.filter { it.type == "category" }.map { it.name }.distinct().sorted()
 

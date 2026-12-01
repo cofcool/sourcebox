@@ -651,10 +651,17 @@ private fun SourceboxApp(
                         record = record,
                         categories = vm.recordCategories,
                         labels = vm.recordLabels,
+                        actionReferenceNames = vm.actionReferenceNames,
+                        actionReferenceCandidates = vm.actionReferenceCandidates,
                         comments = vm.recordComments,
                         checklists = vm.recordChecklists,
                         busy = vm.busy,
                         onRecordChange = { selectedRecord = it },
+                        onSearchActionReferences = { vm.searchActionReferences(it, record.id) },
+                        onSelectActionReference = { action ->
+                            selectedRecord = selectedRecord?.withActionReference(action.id)
+                            vm.rememberActionReference(action)
+                        },
                         onSave = { vm.saveRecord(record, "", 1) },
                         onAddComment = { vm.addRecordComment(record.id, it) },
                         onAddChecklist = { content, first, last ->
@@ -1957,6 +1964,21 @@ private fun ActionRecord.toTodoRecord() = TodoRecord(
     end = end,
     createTime = createTime
 )
+
+private fun ActionRecord.withActionReference(actionId: String): ActionRecord {
+    val refs = refs.orEmpty()
+        .split(";")
+        .map(String::trim)
+        .filter(String::isNotBlank)
+        .toMutableList()
+    val actionIndex = refs.indexOfFirst { it.startsWith("action:") }
+    if (actionIndex >= 0) {
+        refs[actionIndex] = "action:$actionId"
+    } else {
+        refs += "action:$actionId"
+    }
+    return copy(refs = refs.joinToString(";").ifBlank { null })
+}
 
 private fun TodoRecord.withTodoSchedule(count: Int, unit: String): TodoRecord {
     val otherRefs = refs.orEmpty()
@@ -3646,10 +3668,14 @@ private fun RecordDetails(
     record: ActionRecord,
     categories: List<String>,
     labels: List<String>,
+    actionReferenceNames: Map<String, String>,
+    actionReferenceCandidates: List<ActionRecord>,
     comments: List<net.cofcool.sourcebox.data.ActionComment>,
     checklists: List<ActionCheckList>,
     busy: Boolean,
     onRecordChange: (ActionRecord) -> Unit,
+    onSearchActionReferences: (String) -> Unit,
+    onSelectActionReference: (ActionRecord) -> Unit,
     onSave: () -> Unit,
     onAddComment: (String) -> Unit,
     onAddChecklist: (String, Int, Int) -> Unit,
@@ -3662,6 +3688,7 @@ private fun RecordDetails(
     var checklistFirst by remember(record.id) { mutableStateOf("0") }
     var checklistLast by remember(record.id) { mutableStateOf("") }
     var selectedCommentTab by remember(record.id) { mutableStateOf(0) }
+    var actionReferenceQuery by remember(record.id) { mutableStateOf("") }
     var durationHours by remember(record.id) {
         mutableStateOf(
             record.duration?.let {
@@ -3671,6 +3698,11 @@ private fun RecordDetails(
                     .toPlainString()
             }.orEmpty()
         )
+    }
+
+    LaunchedEffect(record.id, actionReferenceQuery) {
+        delay(250)
+        onSearchActionReferences(actionReferenceQuery)
     }
 
     Column(
@@ -3718,6 +3750,59 @@ private fun RecordDetails(
                 onValueChange = { onRecordChange(record.copy(category = it.ifBlank { null })) },
                 onOptionSelected = { onRecordChange(record.copy(category = it)) }
             )
+            Text("关联行动", style = MaterialTheme.typography.titleSmall)
+            val actionReferenceIds = remember(record.refs) {
+                record.refs.orEmpty()
+                    .split(";")
+                    .map(String::trim)
+                    .filter { it.startsWith("action:") }
+                    .map { it.substringAfter("action:").trim() }
+                    .filter(String::isNotBlank)
+                    .distinct()
+            }
+            if (actionReferenceIds.isEmpty()) {
+                Text("未关联行动", style = MaterialTheme.typography.bodySmall)
+            } else {
+                actionReferenceIds.forEach { actionId ->
+                    Text(
+                        actionReferenceNames[actionId] ?: "关联行动不存在",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = actionReferenceQuery,
+                onValueChange = { actionReferenceQuery = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("按名称搜索并关联行动") },
+                singleLine = true,
+                enabled = !busy
+            )
+            if (actionReferenceCandidates.isNotEmpty()) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    actionReferenceCandidates.forEach { action ->
+                        Card(
+                            onClick = {
+                                onSelectActionReference(action)
+                                actionReferenceQuery = ""
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                action.name,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+            }
             RecordDateTimePicker(
                 value = record.start.orEmpty(),
                 label = "开始时间",

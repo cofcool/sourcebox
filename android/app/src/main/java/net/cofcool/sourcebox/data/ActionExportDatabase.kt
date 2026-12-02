@@ -283,7 +283,7 @@ class ActionExportDatabase(context: Context) :
                 $EFFECTIVE_PHOTOS_CTE
                 SELECT * FROM effective_photos
                 WHERE album_id = ? AND status = ?
-                ORDER BY id
+                ORDER BY create_time DESC, id DESC
             """.trimIndent(),
             arrayOf(albumId, STATUS_NORMAL)
         ) { it.photo() }
@@ -564,19 +564,19 @@ class ActionExportDatabase(context: Context) :
             actionType == selectedType
         }
 
-    fun timerDailyStatistics(): List<TimerDailyStatistic> {
+    fun timerDailyStatistics(actionId: String): List<TimerDailyStatistic> {
         val totals = mutableMapOf<String, LongArray>()
-        effectiveActionExports().values
-            .filter { it.record.isTimerRule() }
-            .flatMap { export -> export.checklists }
-            .forEach { checklist ->
-                val date = checklist.createTime?.take(10)?.takeIf(String::isNotBlank) ?: return@forEach
-                val totalsForDay = totals.getOrPut(date) { longArrayOf(0, 0) }
-                when (checklist.content) {
-                    "work" -> totalsForDay[0] += checklist.current
-                    "break" -> totalsForDay[1] += checklist.current
-                }
+        val export = effectiveActionExports(setOf(actionId))[actionId]
+            ?.takeIf { it.record.isTimerRule() }
+            ?: return emptyList()
+        export.checklists.forEach { checklist ->
+            val date = checklist.createTime?.take(10)?.takeIf(String::isNotBlank) ?: return@forEach
+            val totalsForDay = totals.getOrPut(date) { longArrayOf(0, 0) }
+            when (checklist.content) {
+                "work" -> totalsForDay[0] += checklist.current
+                "break" -> totalsForDay[1] += checklist.current
             }
+        }
         return totals.map { (date, values) ->
             TimerDailyStatistic(date, values[0], values[1])
         }.sortedByDescending { it.date }

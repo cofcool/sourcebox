@@ -4564,6 +4564,9 @@ private fun TimerScreen(
     onRuleSaved: (ActionRecord) -> Unit
 ) {
     val timer = vm.timerState
+    LaunchedEffect(rule.id) {
+        vm.refreshTimerStatistics(rule.id)
+    }
     val initialSettings = remember(rule) {
         parseTimerRule(rule.remark) ?: TimerRuleSettings(timer.workMinutes, timer.breakMinutes)
     }
@@ -4630,10 +4633,8 @@ private fun TimerScreen(
                         onRequestNotificationPermission()
                         vm.startPomodoro(
                             rule = rule,
-                            name = name,
                             workMinutes = workInput.toIntOrNull() ?: 0,
-                            breakMinutes = breakInput.toIntOrNull() ?: 0,
-                            onRuleSaved = onRuleSaved
+                            breakMinutes = breakInput.toIntOrNull() ?: 0
                         )
                     }
                 },
@@ -5067,7 +5068,6 @@ private fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("后端连接", style = MaterialTheme.typography.headlineSmall)
-        Text("例如 http://10.0.2.2:38080。")
         OutlinedTextField(
             url,
             onUrl,

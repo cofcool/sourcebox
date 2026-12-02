@@ -567,6 +567,7 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
             return false
         }
         val settings = parseTimerRule(rule?.remark) ?: TimerRuleSettings(40, 5)
+        if (ruleId != activeTimerRuleId) timerDailyStats = emptyList()
         activeTimerRuleId = ruleId
         timerState = PomodoroTimerState(
             workMinutes = settings.workMinutes,
@@ -574,6 +575,23 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
             remainingSeconds = settings.workMinutes * 60L
         )
         return true
+    }
+
+    fun refreshTimerStatistics(ruleId: String) {
+        timerDailyStats = emptyList()
+        if (ruleId.isBlank()) return
+        viewModelScope.launch {
+            try {
+                val statistics = withContext(Dispatchers.IO) {
+                    actionDatabase.timerDailyStatistics(ruleId)
+                }
+                if (activeTimerRuleId == ruleId) timerDailyStats = statistics
+            } catch (error: Exception) {
+                if (activeTimerRuleId == ruleId) {
+                    message = "计时统计加载失败：${error.message ?: "未知错误"}"
+                }
+            }
+        }
     }
 
     fun saveTimerRule(
@@ -623,10 +641,8 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
 
     fun startPomodoro(
         rule: ActionRecord,
-        name: String,
         workMinutes: Int,
-        breakMinutes: Int,
-        onRuleSaved: (ActionRecord) -> Unit = {}
+        breakMinutes: Int
     ) {
         if (busy || timerState.isRunning) return
         if (timerState.isPaused) {
@@ -641,16 +657,17 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
             message = "专注和休息时长必须在 1 到 240 分钟之间"
             return
         }
-        saveTimerRule(rule, name, workMinutes, breakMinutes) { saved ->
-            activeTimerRuleId = saved.id
-            timerState = PomodoroTimerState(
-                workMinutes = workMinutes,
-                breakMinutes = breakMinutes,
-                remainingSeconds = workMinutes * 60L
-            )
-            beginTimerCountdown(timerState.remainingSeconds)
-            onRuleSaved(saved)
+        if (rule.id.isBlank()) {
+            message = "请先保存计时规则，再开始计时"
+            return
         }
+        activeTimerRuleId = rule.id
+        timerState = PomodoroTimerState(
+            workMinutes = workMinutes,
+            breakMinutes = breakMinutes,
+            remainingSeconds = workMinutes * 60L
+        )
+        beginTimerCountdown(timerState.remainingSeconds)
     }
 
     fun pausePomodoro() {
@@ -669,8 +686,13 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
     fun resetPomodoro() {
         val current = timerState
         if (current.isRunning || current.isPaused) {
-            val targetSeconds = phaseDurationSeconds(current)
-            val elapsedSeconds = (targetSeconds - current.remainingSeconds).coerceAtLeast(0)
+            val remainingSeconds = if (current.isRunning) {
+                ((timerDeadlineElapsed - SystemClock.elapsedRealtime() + 999) / 1000)
+                    .coerceIn(0, current.remainingSeconds)
+            } else {
+                current.remainingSeconds
+            }
+            val elapsedSeconds = (phaseDurationSeconds(current) - remainingSeconds).coerceAtLeast(0)
             val ruleId = activeTimerRuleId
             if (elapsedSeconds > 0 && !ruleId.isNullOrBlank()) {
                 saveTimerPhase(
@@ -783,7 +805,7 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
     private suspend fun refreshTimerData() {
         val data = withContext(Dispatchers.IO) {
             actionDatabase.allActions("timer").filter(ActionRecord::isTimerRule) to
-                actionDatabase.timerDailyStatistics()
+                activeTimerRuleId?.let(actionDatabase::timerDailyStatistics).orEmpty()
         }
         timerRules = data.first
         timerDailyStats = data.second
@@ -965,7 +987,9 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
             pendingChangeCount = actionDatabase.pendingChangeCount()
             recordCategories = actionDatabase.actionCategories()
             timerRules = actionDatabase.allActions("timer").filter(ActionRecord::isTimerRule)
-            timerDailyStats = actionDatabase.timerDailyStatistics()
+            timerDailyStats = activeTimerRuleId
+                ?.let(actionDatabase::timerDailyStatistics)
+                .orEmpty()
         }
         recommendedIds = withContext(Dispatchers.IO) {
             actionDatabase.recommendations().map { it.dataId }.toSet()

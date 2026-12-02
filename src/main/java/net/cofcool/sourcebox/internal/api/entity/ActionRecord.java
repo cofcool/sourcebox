@@ -204,12 +204,14 @@ public record ActionRecord(
                     state: %s;
                     category: %s;
                     start: %s;
-                    end: %s
+                    end: %s;
+                    refs: %s
                     """;
     public String generateSysMsg() {
         return String.format(SYS_TEMPLATE,
             name, Objects.toString(labels, ""), Objects.toString(remark, ""), state, Objects.toString(category, ""),
-            Utils.formatDatetime(start), end == null ? "" : Utils.formatDatetime(end)
+            Utils.formatDatetime(start), end == null ? "" : Utils.formatDatetime(end),
+            Objects.toString(refs, "")
         );
     }
 

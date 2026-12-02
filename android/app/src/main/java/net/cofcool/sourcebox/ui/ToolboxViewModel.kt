@@ -38,16 +38,15 @@ import net.cofcool.sourcebox.data.ActionRecord
 import net.cofcool.sourcebox.data.ActionStatistics
 import net.cofcool.sourcebox.data.ActionTypeResponse
 import net.cofcool.sourcebox.data.CommandRecord
-import net.cofcool.sourcebox.data.IncrementalSyncEngine
 import net.cofcool.sourcebox.data.HabitDefinition
 import net.cofcool.sourcebox.data.HabitRecord
-import net.cofcool.sourcebox.data.HabitValueChange
+import net.cofcool.sourcebox.data.IncrementalSyncEngine
 import net.cofcool.sourcebox.data.NoteRecord
 import net.cofcool.sourcebox.data.PhotoAlbum
-import net.cofcool.sourcebox.data.PhotoRecord
 import net.cofcool.sourcebox.data.PhotoBackupConfig
 import net.cofcool.sourcebox.data.PhotoBackupJob
 import net.cofcool.sourcebox.data.PhotoExport
+import net.cofcool.sourcebox.data.PhotoRecord
 import net.cofcool.sourcebox.data.RecommendRecord
 import net.cofcool.sourcebox.data.ServerResponseException
 import net.cofcool.sourcebox.data.SourceboxApi
@@ -973,7 +972,10 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         }
         loadTodayActions()
         val syncType = if (forceFullSnapshot) "全量" else "增量"
-        message = "${syncType}同步完成：行动 ${exported.actions.size} 条、命令 ${exported.commands.size} 条、照片 ${exported.photos.photos.size} 张"
+        Log.i(
+            "Sync",
+            "${syncType}同步完成：行动 ${exported.actions.size} 条、命令 ${exported.commands.size} 条、照片 ${exported.photos.photos.size} 张"
+        )
     }
 
     private fun maxOfNotNull(previous: String?, updates: List<String?>): String? =
@@ -1169,7 +1171,6 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
 
     fun refreshTodos(query: String = "", page: Int = 1, state: String = "todo") = perform {
         require(page > 0) { "页码必须大于 0" }
-        require(state == "todo" || state == "todo,cancel") { "待办状态无效" }
         currentTodoQuery = query
         currentTodoPage = page
         currentTodoState = state
@@ -1352,8 +1353,8 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         recordHasNextPage = result.size > 15
     }
 
-    fun refreshHabits() = perform {
-        val exports = withContext(Dispatchers.IO) { actionDatabase.allHabitExports() }
+    fun refreshHabits(query: String = "", state: String? = null) = perform {
+        val exports = withContext(Dispatchers.IO) { actionDatabase.allHabitExports(query, state) }
         habits = exports.map { it.record }
         habitExports = exports.associateBy { it.record.id }
     }
@@ -1383,16 +1384,35 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         actionSearchStates = options.second
     }
 
+    fun clearActionSearchResults() {
+        actionSearchResults = emptyList()
+    }
+
     fun searchActions(
         type: String?,
         category: String?,
         state: String?,
-        startDate: String?,
-        endDate: String?,
-        query: String
+        startFrom: String?,
+        startTo: String?,
+        endFrom: String?,
+        endTo: String?,
+        query: String,
+        sortField: String,
+        sortAscending: Boolean
     ) = perform {
         actionSearchResults = withContext(Dispatchers.IO) {
-            actionDatabase.searchActions(type, category, state, startDate, endDate, query)
+            actionDatabase.searchActions(
+                type,
+                category,
+                state,
+                startFrom,
+                startTo,
+                endFrom,
+                endTo,
+                query,
+                sortField,
+                sortAscending
+            )
         }
     }
 
@@ -1558,8 +1578,8 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         val query = name.trim()
         val searchKey = "$excludedActionId:$query"
         actionReferenceSearchKey = searchKey
+        actionReferenceCandidates = emptyList()
         if (query.isBlank()) {
-            actionReferenceCandidates = emptyList()
             return
         }
         viewModelScope.launch {

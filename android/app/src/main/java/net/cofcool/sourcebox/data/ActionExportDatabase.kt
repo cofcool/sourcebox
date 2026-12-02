@@ -10,7 +10,6 @@ import java.io.IOException
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
-import java.util.Locale
 
 data class PendingChange(
     val id: Long,
@@ -59,6 +58,16 @@ class ActionExportDatabase(context: Context) :
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         dropTables(db)
         createTables(db)
+    }
+
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        if (!db.isReadOnly) {
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS idx_pending_entity_id_order " +
+                    "ON $TABLE_PENDING(entity, entity_id, id)"
+            )
+        }
     }
 
     fun replaceExportData(
@@ -193,7 +202,16 @@ class ActionExportDatabase(context: Context) :
     }
 
     fun photoAlbums(): List<PhotoAlbum> =
-        effectivePhotoAlbums().filter { it.status == STATUS_NORMAL }.sortedBy { it.id }
+        readRows(
+            readableDatabase,
+            """
+                $EFFECTIVE_PHOTO_ALBUMS_CTE
+                SELECT * FROM effective_photo_albums
+                WHERE status = ?
+                ORDER BY id
+            """.trimIndent(),
+            arrayOf(STATUS_NORMAL)
+        ) { it.photoAlbum() }
 
     fun markPhotoAlbumDirty(album: PhotoAlbum): PhotoAlbum {
         val now = currentDateTime()
@@ -259,44 +277,105 @@ class ActionExportDatabase(context: Context) :
     }
 
     fun photoAlbumPhotos(albumId: String): List<PhotoRecord> =
-        effectivePhotos()
-            .filter { it.albumId == albumId && it.status == STATUS_NORMAL }
-            .sortedBy { it.id }
+        readRows(
+            readableDatabase,
+            """
+                $EFFECTIVE_PHOTOS_CTE
+                SELECT * FROM effective_photos
+                WHERE album_id = ? AND status = ?
+                ORDER BY id
+            """.trimIndent(),
+            arrayOf(albumId, STATUS_NORMAL)
+        ) { it.photo() }
 
     fun trashPhotos(): List<PhotoRecord> =
-        effectivePhotos().filter { it.status == STATUS_TRASH }.sortedBy { it.id }
+        readRows(
+            readableDatabase,
+            """
+                $EFFECTIVE_PHOTOS_CTE
+                SELECT * FROM effective_photos
+                WHERE status = ?
+                ORDER BY id
+            """.trimIndent(),
+            arrayOf(STATUS_TRASH)
+        ) { it.photo() }
 
     fun commands(query: String): List<CommandRecord> {
         val trimmed = query.trim()
         val parameters = if (trimmed.contains('=')) parseQuery(trimmed) else emptyMap()
         val cmdSearch = parameters["cmd"]
-        if (!cmdSearch.isNullOrEmpty()) {
-            return effectiveCommands()
-                .filter { it.cmd.contains(cmdSearch, ignoreCase = true) }
-                .sortedByDescending { it.frequency ?: 0 }
-                .take(6)
-        }
+        val db = readableDatabase
+        val filters = mutableListOf<String>()
+        val args = mutableListOf<String>()
 
-        val search = parameters["q"] ?: trimmed.removePrefix("?")
-        val tokens = if (search == "ALL") emptyList() else search.split(" ").filter(String::isNotBlank)
-        return effectiveCommands()
-            .filter { command ->
-                parameters["id"].isNullOrBlank() || command.id == parameters["id"]
+        if (!cmdSearch.isNullOrEmpty()) {
+            filters += "cmd LIKE ? ESCAPE '\\' COLLATE NOCASE"
+            args += likeContains(cmdSearch)
+        } else {
+            val search = parameters["q"] ?: trimmed.removePrefix("?")
+            val tokens = if (search == "ALL") emptyList() else search.split(" ").filter(String::isNotBlank)
+            parameters["id"]?.takeIf(String::isNotBlank)?.let {
+                filters += "id = ?"
+                args += it
             }
-            .filter { command ->
-                parameters["alias"].isNullOrBlank() || command.alias == parameters["alias"]
+            parameters["alias"]?.takeIf(String::isNotBlank)?.let {
+                filters += "alias = ?"
+                args += it
             }
-            .filter { command ->
-                tokens.all { token ->
-                    when {
-                        token.startsWith("@") -> command.alias == token
-                        token.startsWith("#") -> command.tags.orEmpty().contains(token)
-                        else -> command.id == token.md5()
+            tokens.forEach { token ->
+                when {
+                    token.startsWith("@") -> {
+                        filters += "alias = ?"
+                        args += token
+                    }
+                    token.startsWith("#") -> {
+                        filters += """
+                            (EXISTS (
+                                SELECT 1 FROM ${TABLE_COMMAND_TAGS} tags
+                                WHERE effective_commands.pending_id IS NULL
+                                    AND tags.command_id = effective_commands.id AND tags.tag = ?
+                            ) OR EXISTS (
+                                SELECT 1 FROM ${TABLE_PENDING_COMMAND_TAGS} pending_tags
+                                WHERE effective_commands.pending_id IS NOT NULL
+                                    AND pending_tags.pending_id = effective_commands.pending_id
+                                    AND pending_tags.tag = ?
+                            ))
+                        """.trimIndent()
+                        args += token
+                        args += token
+                    }
+                    else -> {
+                        filters += "id = ?"
+                        args += token.md5()
                     }
                 }
             }
-            .sortedByDescending { it.createTime.orEmpty() }
-            .take(50)
+        }
+
+        val orderBy = if (!cmdSearch.isNullOrEmpty()) {
+            "COALESCE(frequency, 0) DESC, id"
+        } else {
+            "create_time DESC, id"
+        }
+        val limit = if (!cmdSearch.isNullOrEmpty()) 6 else 50
+        val where = filters.takeIf { it.isNotEmpty() }?.joinToString(" AND ")?.let { "WHERE $it" }.orEmpty()
+        val sql = """
+            $EFFECTIVE_COMMANDS_CTE
+            SELECT effective_commands.* FROM effective_commands
+            $where
+            ORDER BY $orderBy
+            LIMIT ?
+        """.trimIndent()
+        args += limit.toString()
+        return readRows(db, sql, args.toTypedArray()) { cursor ->
+            val pendingId = cursor.nullableLong("pending_id")
+            val tags = if (pendingId == null) {
+                readCommandTags(db, TABLE_COMMAND_TAGS, "command_id", cursor.string("id"))
+            } else {
+                readCommandTags(db, TABLE_PENDING_COMMAND_TAGS, "pending_id", pendingId.toString())
+            }
+            cursor.command(tags)
+        }
     }
 
     fun actions(prefix: String, query: String, page: Int = 1, size: Int = 15): List<ActionRecord> {
@@ -312,38 +391,66 @@ class ActionExportDatabase(context: Context) :
         } else {
             parameters["name"].orEmpty()
         }
-        val filtered = effectiveActionExports().values
-            .map { it.record }
-            .filter { it.type == prefix }
-            .filter { nameSearch.isBlank() || it.name.contains(nameSearch, ignoreCase = true) }
-            .filter { prefix != "record" || parameters["category"].isNullOrBlank() || it.category == parameters["category"] }
-            .filter {
-                prefix != "record" || parameters["startyear"].isNullOrBlank() ||
-                    it.start.orEmpty().startsWith(parameters.getValue("startyear"))
+        val filters = mutableListOf("type = ?")
+        val args = mutableListOf(prefix)
+        if (nameSearch.isNotBlank()) {
+            filters += "name LIKE ? ESCAPE '\\' COLLATE NOCASE"
+            args += likeContains(nameSearch)
+        }
+        if (prefix == "record") {
+            parameters["category"]?.takeIf(String::isNotBlank)?.let {
+                filters += "category = ?"
+                args += it
             }
-            .filter {
-                prefix != "record" || parameters["endyear"].isNullOrBlank() ||
-                    it.end.orEmpty().startsWith(parameters.getValue("endyear"))
+            parameters["startyear"]?.takeIf(String::isNotBlank)?.let {
+                filters += "substr(start, 1, length(?)) = ?"
+                args += it
+                args += it
             }
-            .filter {
-                prefix != "record" || parameters["label"].isNullOrBlank() ||
-                    it.labels.orEmpty().split(',').any {
-                        label -> label.trim().equals(parameters.getValue("label").trim(), ignoreCase = true)
-                    }
+            parameters["endyear"]?.takeIf(String::isNotBlank)?.let {
+                filters += "substr(end, 1, length(?)) = ?"
+                args += it
+                args += it
             }
-            .filter { prefix == "record" || parameters["id"].isNullOrBlank() || it.id == parameters["id"] }
-            .filter { stateFilter.isEmpty() || it.state in stateFilter }
-            .filter { prefix == "record" || parameters["category"].isNullOrBlank() || it.category == parameters["category"] }
-        val sorted = if (prefix == "todo" || prefix == "record") {
-            filtered.sortedWith(
-                compareByDescending<ActionRecord> { it.start.orEmpty() }
-                    .thenByDescending { it.createTime.orEmpty() }
-            )
+            parameters["label"]?.takeIf(String::isNotBlank)?.let {
+                filters += """
+                    instr(
+                        ',' || lower(replace(replace(COALESCE(labels, ''), ', ', ','), ' ,', ',')) || ',',
+                        ',' || lower(trim(?)) || ','
+                    ) > 0
+                """.trimIndent()
+                args += it
+            }
         } else {
-            filtered.sortedByDescending { it.createTime.orEmpty() }
+            parameters["id"]?.takeIf(String::isNotBlank)?.let {
+                filters += "id = ?"
+                args += it
+            }
+            parameters["category"]?.takeIf(String::isNotBlank)?.let {
+                filters += "category = ?"
+                args += it
+            }
+        }
+        if (stateFilter.isNotEmpty()) {
+            filters += "state IN (${stateFilter.joinToString(",") { "?" }})"
+            args += stateFilter
+        }
+        val orderBy = if (prefix == "todo" || prefix == "record") {
+            "start DESC, create_time DESC, id"
+        } else {
+            "create_time DESC, id"
         }
         val offset = ((page.toLong() - 1L) * size).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        return sorted.drop(offset).take(size)
+        args += size.toString()
+        args += offset.toString()
+        val sql = """
+            $EFFECTIVE_ACTIONS_CTE
+            SELECT * FROM effective_actions
+            WHERE ${filters.joinToString(" AND ")}
+            ORDER BY $orderBy
+            LIMIT ? OFFSET ?
+        """.trimIndent()
+        return readRows(readableDatabase, sql, args.toTypedArray()) { it.actionRecord() }
     }
 
     fun allActions(prefix: String, query: String = ""): List<ActionRecord> =
@@ -356,48 +463,99 @@ class ActionExportDatabase(context: Context) :
         type: String? = null,
         category: String? = null,
         state: String? = null,
-        startDate: String? = null,
-        endDate: String? = null,
-        query: String = ""
+        startFrom: String? = null,
+        startTo: String? = null,
+        endFrom: String? = null,
+        endTo: String? = null,
+        query: String = "",
+        sortField: String = "start",
+        sortAscending: Boolean = false
     ): List<ActionRecord> {
+        val sortColumn = when (sortField) {
+            "start" -> "start"
+            "createTime" -> "create_time"
+            else -> throw IllegalArgumentException("不支持的行动搜索排序字段：$sortField")
+        }
+        val secondarySortColumn = if (sortColumn == "start") "create_time" else "start"
         val searchText = query.trim()
         val labelSearch = searchText.startsWith("#")
         val term = if (labelSearch) searchText.drop(1) else searchText
-        return effectiveActionExports().values
-            .map { it.record }
-            .filter { matchesActionSearchType(it.type, type) }
-            .filter { category.isNullOrBlank() || it.category == category }
-            .filter { state.isNullOrBlank() || it.state == state }
-            .filter { startDate.isNullOrBlank() || it.start.orEmpty().startsWith(startDate) }
-            .filter { endDate.isNullOrBlank() || it.end.orEmpty().startsWith(endDate) }
-            .filter {
-                term.isBlank() || if (labelSearch) {
-                    it.labels.orEmpty().contains(term, ignoreCase = true)
-                } else {
-                    it.name.contains(term, ignoreCase = true)
-                }
+        val filters = mutableListOf<String>()
+        val args = mutableListOf<String>()
+        if (type.isNullOrBlank()) {
+            filters += "type NOT IN ('timer', 'habit')"
+        } else {
+            filters += "type = ?"
+            args += type
+        }
+        category?.takeIf(String::isNotBlank)?.let {
+            filters += "category = ?"
+            args += it
+        }
+        state?.takeIf(String::isNotBlank)?.let {
+            filters += "state = ?"
+            args += it
+        }
+        startFrom?.takeIf(String::isNotBlank)?.let {
+            filters += "start >= ?"
+            args += it
+        }
+        startTo?.takeIf(String::isNotBlank)?.let {
+            filters += "start < date(?, '+1 day')"
+            args += it
+        }
+        endFrom?.takeIf(String::isNotBlank)?.let {
+            filters += "end >= ?"
+            args += it
+        }
+        endTo?.takeIf(String::isNotBlank)?.let {
+            filters += "end < date(?, '+1 day')"
+            args += it
+        }
+        if (term.isNotBlank()) {
+            filters += if (labelSearch) {
+                "labels LIKE ? ESCAPE '\\' COLLATE NOCASE"
+            } else {
+                "name LIKE ? ESCAPE '\\' COLLATE NOCASE"
             }
-            .sortedWith(
-                compareByDescending<ActionRecord> { it.start.orEmpty() }
-                    .thenByDescending { it.createTime.orEmpty() }
-            )
+            args += likeContains(term)
+        }
+        val sql = """
+            $EFFECTIVE_ACTIONS_CTE
+            SELECT * FROM effective_actions
+            WHERE ${filters.joinToString(" AND ")}
+            ORDER BY CASE WHEN $sortColumn IS NULL OR TRIM($sortColumn) = '' THEN 1 ELSE 0 END,
+                $sortColumn ${if (sortAscending) "ASC" else "DESC"},
+                $secondarySortColumn DESC, id
+        """.trimIndent()
+        return readRows(readableDatabase, sql, args.toTypedArray()) { it.actionRecord() }
     }
 
     fun actionSearchCategories(type: String? = null): List<String> =
-        effectiveActionExports().values
-            .map { it.record }
-            .filter { matchesActionSearchType(it.type, type) }
-            .mapNotNull { it.category?.takeIf(String::isNotBlank) }
-            .distinct()
-            .sorted()
+        actionSearchOptions(type, "category")
 
     fun actionSearchStates(type: String? = null): List<String> =
-        effectiveActionExports().values
-            .map { it.record }
-            .filter { matchesActionSearchType(it.type, type) }
-            .mapNotNull { it.state.takeIf(String::isNotBlank) }
-            .distinct()
-            .sorted()
+        actionSearchOptions(type, "state")
+
+    private fun actionSearchOptions(type: String?, column: String): List<String> {
+        require(column == "category" || column == "state")
+        val filter = if (type.isNullOrBlank()) {
+            "type NOT IN ('timer', 'habit')"
+        } else {
+            "type = ?"
+        }
+        val args = if (type.isNullOrBlank()) emptyArray() else arrayOf(type)
+        return readRows(
+            readableDatabase,
+            """
+                $EFFECTIVE_ACTIONS_CTE
+                SELECT DISTINCT $column FROM effective_actions
+                WHERE $filter AND $column IS NOT NULL AND TRIM($column) != ''
+                ORDER BY $column
+            """.trimIndent(),
+            args
+        ) { it.string(column) }
+    }
 
     private fun matchesActionSearchType(actionType: String, selectedType: String?): Boolean =
         if (selectedType.isNullOrBlank()) {
@@ -424,11 +582,30 @@ class ActionExportDatabase(context: Context) :
         }.sortedByDescending { it.date }
     }
 
-    fun allHabitExports(query: String = ""): List<ActionExport> =
-        effectiveActionExports().values
-            .filter { it.record.type == "habit" }
-            .filter { query.isBlank() || it.record.name.contains(query.trim(), ignoreCase = true) }
+    fun allHabitExports(query: String = "", state: String? = null): List<ActionExport> {
+        val filters = mutableListOf("type = ?")
+        val args = mutableListOf("habit")
+        state?.takeIf(String::isNotBlank)?.let {
+            filters += "state = ?"
+            args += it
+        }
+        if (query.isNotBlank()) {
+            filters += "name LIKE ? ESCAPE '\\' COLLATE NOCASE"
+            args += likeContains(query.trim())
+        }
+        val ids = readRows(
+            readableDatabase,
+            """
+                $EFFECTIVE_ACTIONS_CTE
+                SELECT id FROM effective_actions
+                WHERE ${filters.joinToString(" AND ")}
+            """.trimIndent(),
+            args.toTypedArray()
+        ) { it.string("id") }.toSet()
+        return ids.chunked(500)
+            .flatMap { effectiveActionExports(it.toSet()).values }
             .sortedWith { left, right -> compareHabitIndex(left.record, right.record) }
+    }
 
     private fun compareHabitIndex(left: ActionRecord, right: ActionRecord): Int {
         val leftIndex = left.index?.trim().orEmpty()
@@ -447,37 +624,68 @@ class ActionExportDatabase(context: Context) :
             ?: left.name.compareTo(right.name, ignoreCase = true)
     }
 
-    fun actionCandidates(name: String): List<ActionRecord> =
-        effectiveActionExports().values
-            .map { it.record }
-            .filter { it.type == "record" || it.type == "book" }
-            .filter { it.name.contains(name, ignoreCase = true) }
-            .sortedByDescending { it.createTime.orEmpty() }
-            .take(10)
+    fun actionCandidates(name: String): List<ActionRecord> {
+        val filters = mutableListOf("type IN ('record', 'book')")
+        val args = mutableListOf<String>()
+        if (name.isNotBlank()) {
+            filters += "name LIKE ? ESCAPE '\\' COLLATE NOCASE"
+            args += likeContains(name.trim())
+        }
+        args += "10"
+        return readRows(
+            readableDatabase,
+            """
+                $EFFECTIVE_ACTIONS_CTE
+                SELECT * FROM effective_actions
+                WHERE ${filters.joinToString(" AND ")}
+                ORDER BY create_time DESC
+                LIMIT ?
+            """.trimIndent(),
+            args.toTypedArray()
+        ) { it.actionRecord() }
+    }
 
-    fun searchActionReferences(name: String, excludedActionId: String): List<ActionRecord> =
-        effectiveActionExports().values
-            .map { it.record }
-            .filter { it.id != excludedActionId }
-            .filter { it.name.contains(name, ignoreCase = true) }
-            .sortedWith(
-                compareBy<ActionRecord> { it.name.lowercase() }
-                    .thenBy { it.type }
-                    .thenByDescending { it.createTime.orEmpty() }
-            )
-            .take(15)
+    fun searchActionReferences(name: String, excludedActionId: String): List<ActionRecord> {
+        val filters = mutableListOf("id != ?")
+        val args = mutableListOf(excludedActionId)
+        if (name.isNotBlank()) {
+            filters += "name LIKE ? ESCAPE '\\' COLLATE NOCASE"
+            args += likeContains(name.trim())
+        }
+        args += "15"
+        return readRows(
+            readableDatabase,
+            """
+                $EFFECTIVE_ACTIONS_CTE
+                SELECT * FROM effective_actions
+                WHERE ${filters.joinToString(" AND ")}
+                ORDER BY name COLLATE NOCASE, type, create_time DESC
+                LIMIT ?
+            """.trimIndent(),
+            args.toTypedArray()
+        ) { it.actionRecord() }
+    }
 
     fun actionReferenceNames(refs: String?): Map<String, String> {
-        val actions = effectiveActionExports()
-        return refs.orEmpty()
+        val ids = refs.orEmpty()
             .split(";")
             .map(String::trim)
             .filter { it.startsWith("action:") }
             .map { it.substringAfter("action:").trim() }
             .filter(String::isNotBlank)
             .distinct()
-            .mapNotNull { id -> actions[id]?.record?.name?.let { id to it } }
-            .toMap()
+        if (ids.isEmpty()) return emptyMap()
+        return ids.chunked(500).flatMap { batch ->
+            readRows(
+                readableDatabase,
+                """
+                    $EFFECTIVE_ACTIONS_CTE
+                    SELECT id, name FROM effective_actions
+                    WHERE id IN (${batch.joinToString(",") { "?" }})
+                """.trimIndent(),
+                batch.toTypedArray()
+            ) { it.string("id") to it.string("name") }
+        }.toMap()
     }
 
     fun actionCategories(): List<String> =
@@ -501,19 +709,42 @@ class ActionExportDatabase(context: Context) :
     fun actionDetails(actionId: String): ActionExport? = effectiveActionExports()[actionId]
 
     fun actionsStartingOn(date: String): List<ActionRecord> =
-        effectiveActionExports().values.map { it.record }
-            .filter { it.start.orEmpty().startsWith(date) }
-            .sortedBy { it.start.orEmpty() }
+        readRows(
+            readableDatabase,
+            """
+                $EFFECTIVE_ACTIONS_CTE
+                SELECT * FROM effective_actions
+                WHERE substr(start, 1, length(?)) = ?
+                ORDER BY start
+            """.trimIndent(),
+            arrayOf(date, date)
+        ) { it.actionRecord() }
 
     fun actionsStartingOn(date: String, type: String): List<ActionRecord> =
-        actionsStartingOn(date).filter { it.type == type }
+        readRows(
+            readableDatabase,
+            """
+                $EFFECTIVE_ACTIONS_CTE
+                SELECT * FROM effective_actions
+                WHERE substr(start, 1, length(?)) = ? AND type = ?
+                ORDER BY start
+            """.trimIndent(),
+            arrayOf(date, date, type)
+        ) { it.actionRecord() }
 
     fun randomActions(type: String, state: String, limit: Int): List<ActionRecord> {
         require(limit > 0) { "limit must be positive" }
-        return effectiveActionExports().values.map { it.record }
-            .filter { it.type == type && it.state == state }
-            .shuffled()
-            .take(limit)
+        return readRows(
+            readableDatabase,
+            """
+                $EFFECTIVE_ACTIONS_CTE
+                SELECT * FROM effective_actions
+                WHERE type = ? AND state = ?
+                ORDER BY RANDOM()
+                LIMIT ?
+            """.trimIndent(),
+            arrayOf(type, state, limit.toString())
+        ) { it.actionRecord() }
     }
 
     fun saveCommand(command: CommandRecord) {
@@ -759,39 +990,93 @@ class ActionExportDatabase(context: Context) :
                 "无效年份：$year"
             }
         }
-        val actions = effectiveActionExports().values.map { it.record }.filter { action ->
-            (year.isBlank() || (action.start ?: action.createTime).orEmpty().startsWith(year)) &&
-                (state.isBlank() || action.state == state) &&
-                (category.isBlank() || action.category == category)
+        val filters = mutableListOf<String>()
+        val args = mutableListOf<String>()
+        if (year.isNotBlank()) {
+            filters += "substr(COALESCE(start, create_time), 1, length(?)) = ?"
+            args += year
+            args += year
         }
-        fun counts(values: List<String?>): List<ActionDimensionCount> =
-            values.map { it?.takeIf(String::isNotBlank) ?: "未分类" }
-                .groupingBy { it }
-                .eachCount()
-                .map { ActionDimensionCount(it.key, it.value) }
-                .sortedBy { it.name }
+        if (state.isNotBlank()) {
+            filters += "state = ?"
+            args += state
+        }
+        if (category.isNotBlank()) {
+            filters += "category = ?"
+            args += category
+        }
+        val where = filters.takeIf { it.isNotEmpty() }?.joinToString(" AND ")?.let { "WHERE $it" }.orEmpty()
+        val db = readableDatabase
+        val total = readOne(
+            db,
+            """
+                $EFFECTIVE_ACTIONS_CTE
+                SELECT COUNT(*) AS count FROM effective_actions $where
+            """.trimIndent(),
+            args.toTypedArray()
+        ) { it.int("count") } ?: 0
 
-        fun options(values: List<String?>): List<String> =
-            values.filterNotNull().filter(String::isNotBlank).distinct().sorted()
+        fun counts(column: String): List<ActionDimensionCount> =
+            readRows(
+                db,
+                """
+                    $EFFECTIVE_ACTIONS_CTE
+                    SELECT CASE
+                        WHEN $column IS NULL OR TRIM($column) = '' THEN '未分类'
+                        ELSE $column
+                    END AS name, COUNT(*) AS count
+                    FROM effective_actions $where
+                    GROUP BY CASE
+                        WHEN $column IS NULL OR TRIM($column) = '' THEN '未分类'
+                        ELSE $column
+                    END
+                    ORDER BY name
+                """.trimIndent(),
+                args.toTypedArray()
+            ) { ActionDimensionCount(it.string("name"), it.int("count")) }
+
+        fun options(column: String): List<String> =
+            readRows(
+                db,
+                """
+                    $EFFECTIVE_ACTIONS_CTE
+                    SELECT DISTINCT $column FROM effective_actions
+                    WHERE $column IS NOT NULL AND $column != ''
+                    ORDER BY $column
+                """.trimIndent()
+            ) { it.string(column) }
 
         return ActionStatistics(
-            total = actions.size,
-            statusCounts = counts(actions.map { it.state }),
-            categoryCounts = counts(actions.map { it.category }),
-            typeCounts = counts(actions.map { it.type }),
-            statusOptions = options(effectiveActionExports().values.map { it.record.state }),
-            categoryOptions = options(effectiveActionExports().values.map { it.record.category })
+            total = total,
+            statusCounts = counts("state"),
+            categoryCounts = counts("category"),
+            typeCounts = counts("type"),
+            statusOptions = options("state"),
+            categoryOptions = options("category")
         )
     }
 
-    fun actionCount(): Int = effectiveActionExports().size
+    fun actionCount(): Int =
+        readOne(
+            readableDatabase,
+            "$EFFECTIVE_ACTIONS_CTE SELECT COUNT(*) AS count FROM effective_actions",
+            emptyArray()
+        ) { it.int("count") } ?: 0
 
     fun noteCount(): Int =
         readableDatabase.rawQuery("SELECT COUNT(*) FROM $TABLE_NOTES", null).use { cursor ->
             if (cursor.moveToFirst()) cursor.getInt(0) else 0
         }
 
-    fun commandCount(): Int = effectiveCommands().size
+    fun commandCount(): Int =
+        readOne(
+            readableDatabase,
+            """
+                $EFFECTIVE_COMMANDS_CTE
+                SELECT COUNT(*) AS count FROM effective_commands
+            """.trimIndent(),
+            emptyArray()
+        ) { it.int("count") } ?: 0
 
     fun lastSyncedAt(): String? = lastSyncedAt("actions")
 
@@ -801,10 +1086,11 @@ class ActionExportDatabase(context: Context) :
             arrayOf(dataset)
         ).use { cursor -> if (cursor.moveToFirst()) cursor.nullableString("synced_at") else null }
 
-    private fun effectiveActionExports(): MutableMap<String, ActionExport> {
+    private fun effectiveActionExports(actionIds: Set<String>? = null): MutableMap<String, ActionExport> {
+        if (actionIds != null && actionIds.isEmpty()) return mutableMapOf()
         val db = readableDatabase
-        val exports = readBaseActionExports(db)
-        readPendingChanges(db).forEach { change ->
+        val exports = readBaseActionExports(db, actionIds)
+        readPendingChanges(db, ENTITY_ACTION, actionIds).forEach { change ->
             if (change.entity != ENTITY_ACTION) return@forEach
             if (change.operation == OP_DELETE || change.operation == OP_HABIT_DELETE) {
                 exports.remove(change.entityId)
@@ -837,15 +1123,6 @@ class ActionExportDatabase(context: Context) :
         return exports
     }
 
-    private fun effectiveCommands(): List<CommandRecord> {
-        val commands = readCommands(readableDatabase).associateBy { it.id }.toMutableMap()
-        pendingChanges().filter { it.entity == ENTITY_COMMAND }.forEach { change ->
-            if (change.operation == OP_DELETE) commands.remove(change.entityId)
-            else change.command?.let { commands[change.entityId] = it }
-        }
-        return commands.values.toList()
-    }
-
     private fun effectivePhotoAlbums(): List<PhotoAlbum> {
         val albums = readPhotoAlbums(readableDatabase).associateBy { it.id }.toMutableMap()
         pendingChanges().filter { it.entity == ENTITY_PHOTO_ALBUM }.forEach { change ->
@@ -862,11 +1139,18 @@ class ActionExportDatabase(context: Context) :
         return photos.values.toList()
     }
 
-    private fun readBaseActionExports(db: SQLiteDatabase): MutableMap<String, ActionExport> {
-        val comments = readActionComments(db).groupBy { it.actionId }
-        val checklists = readActionChecklists(db).groupBy { it.actionId }
-        val habits = readHabits(db).associateBy { it.actionId }
-        return readActionRecords(db).associate { record ->
+    private fun readBaseActionExports(
+        db: SQLiteDatabase,
+        actionIds: Set<String>? = null
+    ): MutableMap<String, ActionExport> {
+        if (actionIds != null && actionIds.isEmpty()) return mutableMapOf()
+        val comments = (actionIds?.let { readActionComments(db, it) } ?: readActionComments(db))
+            .groupBy { it.actionId }
+        val checklists = (actionIds?.let { readActionChecklists(db, it) } ?: readActionChecklists(db))
+            .groupBy { it.actionId }
+        val habits = (actionIds?.let { readHabits(db, it) } ?: readHabits(db))
+            .associateBy { it.actionId }
+        return readActionRecords(db, actionIds).associate { record ->
             record.id to ActionExport(
                 record = record,
                 comments = comments[record.id].orEmpty(),
@@ -886,8 +1170,17 @@ class ActionExportDatabase(context: Context) :
             )
         }
 
-    private fun readActionRecords(db: SQLiteDatabase): List<ActionRecord> =
-        readRows(db, "SELECT * FROM $TABLE_ACTIONS") { it.actionRecord() }
+    private fun readActionRecords(
+        db: SQLiteDatabase,
+        actionIds: Set<String>? = null
+    ): List<ActionRecord> {
+        val filter = actionIds?.let { idsFilter("id", it) }
+        return readRows(
+            db,
+            "SELECT * FROM $TABLE_ACTIONS${filter?.first.orEmpty()}",
+            filter?.second ?: emptyArray()
+        ) { it.actionRecord() }
+    }
 
     private fun readActionRecord(
         db: SQLiteDatabase,
@@ -907,6 +1200,15 @@ class ActionExportDatabase(context: Context) :
         return readRows(db, sql, args) { it.actionComment() }
     }
 
+    private fun readActionComments(db: SQLiteDatabase, actionIds: Set<String>): List<ActionComment> {
+        val filter = idsFilter("action_id", actionIds)
+        return readRows(
+            db,
+            "SELECT * FROM $TABLE_COMMENTS${filter.first}",
+            filter.second
+        ) { it.actionComment() }
+    }
+
     private fun readActionChecklists(db: SQLiteDatabase, actionId: String? = null): List<ActionCheckList> {
         val sql = if (actionId == null) {
             "SELECT * FROM $TABLE_CHECKLISTS"
@@ -917,16 +1219,26 @@ class ActionExportDatabase(context: Context) :
         return readRows(db, sql, args) { it.actionCheckList() }
     }
 
-    private fun readHabits(db: SQLiteDatabase): List<HabitDefinition> =
-        readRows(db, "SELECT * FROM $TABLE_HABITS") { it.habit() }
+    private fun readActionChecklists(db: SQLiteDatabase, actionIds: Set<String>): List<ActionCheckList> {
+        val filter = idsFilter("action_id", actionIds)
+        return readRows(
+            db,
+            "SELECT * FROM $TABLE_CHECKLISTS${filter.first}",
+            filter.second
+        ) { it.actionCheckList() }
+    }
+
+    private fun readHabits(db: SQLiteDatabase, actionIds: Set<String>? = null): List<HabitDefinition> {
+        val filter = actionIds?.let { idsFilter("action_id", it) }
+        return readRows(
+            db,
+            "SELECT * FROM $TABLE_HABITS${filter?.first.orEmpty()}",
+            filter?.second ?: emptyArray()
+        ) { it.habit() }
+    }
 
     private fun readHabit(db: SQLiteDatabase, actionId: String): HabitDefinition? =
         readOne(db, "SELECT * FROM $TABLE_HABITS WHERE action_id = ?", arrayOf(actionId)) { it.habit() }
-
-    private fun readCommands(db: SQLiteDatabase): List<CommandRecord> =
-        readRows(db, "SELECT * FROM $TABLE_COMMANDS") { cursor ->
-            cursor.command(readCommandTags(db, TABLE_COMMAND_TAGS, "command_id", cursor.string("id")))
-        }
 
     private fun readCommandTags(
         db: SQLiteDatabase,
@@ -949,8 +1261,24 @@ class ActionExportDatabase(context: Context) :
     private fun readRecommendations(db: SQLiteDatabase): List<RecommendRecord> =
         readRows(db, "SELECT * FROM $TABLE_RECOMMENDATIONS") { it.recommendation() }
 
-    private fun readPendingChanges(db: SQLiteDatabase): List<PendingChange> =
-        readRows(db, "SELECT * FROM $TABLE_PENDING ORDER BY id") { cursor ->
+    private fun readPendingChanges(
+        db: SQLiteDatabase,
+        entity: String? = null,
+        entityIds: Set<String>? = null
+    ): List<PendingChange> {
+        if (entityIds != null && entityIds.isEmpty()) return emptyList()
+        val filters = mutableListOf<String>()
+        val args = mutableListOf<String>()
+        entity?.let {
+            filters += "entity = ?"
+            args += it
+        }
+        entityIds?.let { ids ->
+            filters += "entity_id IN (${ids.joinToString(",") { "?" }})"
+            args += ids
+        }
+        val where = filters.takeIf { it.isNotEmpty() }?.joinToString(" AND ")?.let { "WHERE $it" }.orEmpty()
+        return readRows(db, "SELECT * FROM $TABLE_PENDING $where ORDER BY id", args.toTypedArray()) { cursor ->
             val id = cursor.getLong(cursor.getColumnIndexOrThrow("id"))
             val entity = cursor.string("entity")
             val change = PendingChange(
@@ -1009,6 +1337,12 @@ class ActionExportDatabase(context: Context) :
                 else -> throw IOException("未知的待同步数据类型：$entity")
             }
         }
+    }
+
+    private fun idsFilter(column: String, ids: Set<String>): Pair<String, Array<String>> {
+        if (ids.isEmpty()) return " WHERE 0" to emptyArray()
+        return " WHERE $column IN (${ids.joinToString(",") { "?" }})" to ids.toTypedArray()
+    }
 
     private fun enqueueChange(change: PendingChange) {
         val db = writableDatabase
@@ -1178,21 +1512,7 @@ class ActionExportDatabase(context: Context) :
     }
 
     private fun upsertHabit(db: SQLiteDatabase, habit: HabitDefinition, actionId: String) {
-        val values = ContentValues().apply {
-            put("id", habit.id ?: actionId)
-            put("action_id", habit.actionId ?: actionId)
-            put("category", habit.category)
-            put("note", habit.note)
-            put("unit", habit.unit)
-            put("freq_num", habit.freqNum)
-            put("freq_den", habit.freqDen)
-            put("question", habit.question)
-            put("target_value", habit.targetValue)
-            put("target_type", habit.targetType)
-            put("create_time", habit.createTime)
-            put("update_time", habit.updateTime)
-        }
-        upsert(db, TABLE_HABITS, values)
+        upsert(db, TABLE_HABITS, habitValues(habit, actionId))
     }
 
     private fun upsertCommand(db: SQLiteDatabase, command: CommandRecord) {
@@ -1617,6 +1937,11 @@ class ActionExportDatabase(context: Context) :
     private fun Cursor.nullableInt(column: String): Int? {
         val index = getColumnIndexOrThrow(column)
         return if (isNull(index)) null else getInt(index)
+    }
+
+    private fun Cursor.nullableLong(column: String): Long? {
+        val index = getColumnIndexOrThrow(column)
+        return if (isNull(index)) null else getLong(index)
     }
 
     private fun Cursor.long(column: String): Long = getLong(getColumnIndexOrThrow(column))
@@ -2052,6 +2377,114 @@ class ActionExportDatabase(context: Context) :
     }
 
     companion object {
+        private val EFFECTIVE_PHOTO_ALBUMS_CTE = """
+            WITH latest_album_changes AS (
+                SELECT p.id, p.entity_id
+                FROM $TABLE_PENDING p
+                WHERE p.entity = '$ENTITY_PHOTO_ALBUM'
+                    AND p.id = (
+                        SELECT MAX(latest.id) FROM $TABLE_PENDING latest
+                        WHERE latest.entity = p.entity AND latest.entity_id = p.entity_id
+                    )
+            ),
+            effective_photo_albums AS (
+                SELECT a.id, a.name, a.type, a.source_roots, a.recursive, a.cover_photo_id,
+                    a.status, a.create_time, a.update_time, NULL AS pending_id
+                FROM $TABLE_PHOTO_ALBUMS a
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM latest_album_changes p WHERE p.entity_id = a.id
+                )
+                UNION ALL
+                SELECT a.album_id AS id, a.name, a.type, a.source_roots, a.recursive,
+                    a.cover_photo_id, a.status, a.create_time, a.update_time, a.pending_id
+                FROM latest_album_changes change
+                JOIN $TABLE_PENDING_PHOTO_ALBUMS a ON a.pending_id = change.id
+            )
+        """.trimIndent()
+
+        private val EFFECTIVE_PHOTOS_CTE = """
+            WITH latest_photo_changes AS (
+                SELECT p.id, p.entity_id
+                FROM $TABLE_PENDING p
+                WHERE p.entity = '$ENTITY_PHOTO'
+                    AND p.id = (
+                        SELECT MAX(latest.id) FROM $TABLE_PENDING latest
+                        WHERE latest.entity = p.entity AND latest.entity_id = p.entity_id
+                    )
+            ),
+            effective_photos AS (
+                SELECT p.id, p.album_id, p.file_name, p.relative_path, p.source_path, p.mime_type,
+                    p.sha256, p.size, p.width, p.height, p.taken_at, p.metadata_status,
+                    p.metadata_json, p.status, p.trashed_at, p.create_time, p.update_time,
+                    NULL AS pending_id
+                FROM $TABLE_PHOTOS p
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM latest_photo_changes c WHERE c.entity_id = p.id
+                )
+                UNION ALL
+                SELECT p.photo_id AS id, p.album_id, p.file_name, p.relative_path, p.source_path,
+                    p.mime_type, p.sha256, p.size, p.width, p.height, p.taken_at,
+                    p.metadata_status, p.metadata_json, p.status, p.trashed_at, p.create_time,
+                    p.update_time, p.pending_id
+                FROM latest_photo_changes change
+                JOIN $TABLE_PENDING_PHOTOS p ON p.pending_id = change.id
+            )
+        """.trimIndent()
+
+        private val EFFECTIVE_COMMANDS_CTE = """
+            WITH latest_command_changes AS (
+                SELECT p.id, p.entity_id, p.operation
+                FROM $TABLE_PENDING p
+                WHERE p.entity = '$ENTITY_COMMAND'
+                    AND p.id = (
+                        SELECT MAX(latest.id) FROM $TABLE_PENDING latest
+                        WHERE latest.entity = p.entity AND latest.entity_id = p.entity_id
+                    )
+            ),
+            effective_commands AS (
+                SELECT c.id, c.cmd, c.alias, c.remark, c.frequency, c.create_time, c.update_time,
+                    NULL AS pending_id
+                FROM $TABLE_COMMANDS c
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM latest_command_changes p WHERE p.entity_id = c.id
+                )
+                UNION ALL
+                SELECT c.command_id AS id, c.cmd, c.alias, c.remark, c.frequency,
+                    c.create_time, c.update_time, c.pending_id
+                FROM latest_command_changes p
+                JOIN $TABLE_PENDING_COMMANDS c ON c.pending_id = p.id
+                WHERE p.operation != '$OP_DELETE'
+            )
+        """.trimIndent()
+
+        private val EFFECTIVE_ACTIONS_CTE = """
+            WITH latest_action_changes AS (
+                SELECT p.id, p.entity_id, p.operation
+                FROM $TABLE_PENDING p
+                WHERE p.entity = '$ENTITY_ACTION'
+                    AND p.id = (
+                        SELECT MAX(latest.id) FROM $TABLE_PENDING latest
+                        WHERE latest.entity = p.entity AND latest.entity_id = p.entity_id
+                    )
+            ),
+            effective_actions AS (
+                SELECT a.id, a.name, a.icon, a.action_index, a.device, a.type, a.category,
+                    a.state, a.start, a.end, a.duration, a.rating, a.labels, a.refs, a.remark,
+                    a.create_time, a.update_time
+                FROM $TABLE_ACTIONS a
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM latest_action_changes p WHERE p.entity_id = a.id
+                )
+                UNION ALL
+                SELECT p.action_id AS id, p.name, p.icon, p.action_index, p.device, p.type,
+                    p.category, p.state, p.start, p.end, p.duration, p.rating, p.labels, p.refs,
+                    p.remark, p.create_time, p.update_time
+                FROM latest_action_changes change
+                JOIN $TABLE_PENDING_ACTIONS p ON p.pending_id = change.id
+                WHERE change.operation NOT IN ('$OP_DELETE', '$OP_HABIT_DELETE')
+            )
+        """.trimIndent()
+
         private const val DATABASE_NAME = "sourcebox-local.db"
         private const val DATABASE_VERSION = 2
         private const val TABLE_ACTIONS = "action_records"

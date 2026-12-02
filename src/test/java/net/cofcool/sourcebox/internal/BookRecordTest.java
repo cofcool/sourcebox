@@ -3,9 +3,6 @@ package net.cofcool.sourcebox.internal;
 import io.vertx.core.Vertx;
 import io.vertx.junit5.VertxExtension;
 import io.vertx.junit5.VertxTestContext;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.List;
 import net.cofcool.sourcebox.BaseTest;
 import net.cofcool.sourcebox.Tool;
 import net.cofcool.sourcebox.Tool.Args;
@@ -17,6 +14,10 @@ import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 
 @ExtendWith(VertxExtension.class)
 class BookRecordTest extends BaseTest {
@@ -70,16 +71,18 @@ class BookRecordTest extends BaseTest {
         Files.writeString(Files.createDirectories(tmpDir.resolve(".private")).resolve("secret.epub"), "hidden");
         Files.createSymbolicLink(tmpDir.resolve("linked.epub"), book);
 
-        var files = BookRecord.scanBooks(tmpDir, false, "ebook");
+        var files = BookRecord.scanBooks(tmpDir, false, "ebook", "mac");
         Assertions.assertEquals(1, files.size());
-        Assertions.assertEquals("book.epub", files.getFirst().name());
-        Assertions.assertEquals("path: series/volume-1/book.epub\nsize: 0.00 KB", files.getFirst().remark());
+        Assertions.assertEquals("book", files.getFirst().name());
+        Assertions.assertEquals("path: series/volume-1/book.epub;size: 0.00 KB", files.getFirst().remark());
         Assertions.assertEquals("epub", files.getFirst().labels());
         Assertions.assertEquals("ebook", files.getFirst().category());
         Assertions.assertEquals("book", files.getFirst().type());
         Assertions.assertEquals("todo", files.getFirst().state());
+        Assertions.assertEquals("mac", files.getFirst().device());
 
-        var folders = BookRecord.scanBooks(tmpDir, true, "comic");
+
+        var folders = BookRecord.scanBooks(tmpDir, true, "comic", "mac");
         Assertions.assertEquals(List.of("series", "volume-1"), folders.stream().map(ActionRecord::name).toList());
         Assertions.assertTrue(folders.stream().allMatch(folder -> folder.labels() == null));
         testContext.verify(() -> {

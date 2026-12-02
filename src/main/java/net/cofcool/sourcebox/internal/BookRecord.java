@@ -1,17 +1,5 @@
 package net.cofcool.sourcebox.internal;
 
-import java.io.File;
-import java.io.IOException;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
-import java.nio.file.Path;
-import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Objects;
-import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.CustomLog;
 import lombok.SneakyThrows;
 import net.cofcool.sourcebox.ToolName;
@@ -26,6 +14,19 @@ import org.jline.reader.LineReader;
 import org.jline.reader.LineReaderBuilder;
 import org.jline.terminal.Terminal;
 import org.jline.terminal.TerminalBuilder;
+
+import java.io.File;
+import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @CustomLog
 public class BookRecord extends BaseRecord {
@@ -70,7 +71,7 @@ public class BookRecord extends BaseRecord {
             .arg(new Arg("syncPath", null, "book folder path", false, "./books"))
             .arg(new Arg("syncFolder", "false", "when bookSync, sync folders instead of files", false, "true"))
             .arg(new Arg("syncCategory", "ebook", "book category, comic or ebook", false, "comic"))
-            .arg(new Arg("syncDevice", null, "folder device", false, null));
+            .arg(new Arg("syncDevice", null, "file device", false, null));
     }
 
     protected void runTui() throws Exception {
@@ -134,7 +135,7 @@ public class BookRecord extends BaseRecord {
 
                     LocalDateTime now = LocalDateTime.now();
                     return ActionRecord.builder()
-                        .name(FilenameUtils.getName(name))
+                        .name(FilenameUtils.getBaseName(name))
                         .type(Type.book.name())
                         .category(category)
                         .device(device)

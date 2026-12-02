@@ -6,38 +6,26 @@ import io.vertx.core.Handler;
 import io.vertx.core.Vertx;
 import io.vertx.sqlclient.Row;
 import io.vertx.sqlclient.RowSet;
-import java.io.IOException;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.Period;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.function.Function;
-import java.util.stream.Collector;
-import java.util.stream.Collectors;
-import java.util.stream.IntStream;
-import javax.annotation.Nullable;
 import lombok.CustomLog;
-import net.cofcool.sourcebox.internal.api.entity.ActionRecord;
-import net.cofcool.sourcebox.internal.api.entity.ActionState;
-import net.cofcool.sourcebox.internal.api.entity.ActionType;
+import net.cofcool.sourcebox.internal.api.entity.*;
 import net.cofcool.sourcebox.internal.api.entity.ActionType.Type;
-import net.cofcool.sourcebox.internal.api.entity.CheckList;
-import net.cofcool.sourcebox.internal.api.entity.Comment;
-import net.cofcool.sourcebox.internal.api.entity.Habit;
-import net.cofcool.sourcebox.internal.api.entity.Note;
-import net.cofcool.sourcebox.internal.api.entity.Recommend;
-import net.cofcool.sourcebox.internal.api.entity.RefType;
 import net.cofcool.sourcebox.util.QueryBuilder;
 import net.cofcool.sourcebox.util.RepositoryUtil;
 import net.cofcool.sourcebox.util.SqlRepository;
 import net.cofcool.sourcebox.util.Utils;
 import org.apache.commons.lang3.StringUtils;
 import org.jsoup.Jsoup;
+
+import javax.annotation.Nullable;
+import java.io.IOException;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.Period;
+import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collector;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 @CustomLog
 public class ActionService {
@@ -130,16 +118,17 @@ public class ActionService {
                         existingNames.add(book.name());
                         inserts.add(
                             ActionRecord.builder()
-                            .name(book.name())
-                            .type(Type.book.name())
-                            .category(category)
-                            .state(ActionState.todo.name())
-                            .remark(book.remark())
-                            .labels(book.labels())
-                            .start(book.start() == null ? now : book.start())
-                            .build()
+                                .name(book.name())
+                                .type(Type.book.name())
+                                .category(category)
+                                .device(book.device())
+                                .state(ActionState.todo.name())
+                                .remark(book.remark())
+                                .labels(book.labels())
+                                .start(book.start() == null ? now : book.start())
+                                .build()
                         );
-                    };
+                    }
                 }
                 return Future.succeededFuture(inserts);
             })

@@ -12,7 +12,7 @@ public class Utils {
     }
 
     public static String randomPort() {
-        return RandomUtils.nextInt(39000, ToolRunner.DEFAULT_PORT) + "";
+        return RandomUtils.nextInt(39000, 40000) + "";
     }
 
     public static URL getTestResourceUrlPath(String path) {

@@ -14,6 +14,7 @@ import io.vertx.junit5.VertxExtension;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import net.cofcool.sourcebox.App;
 import net.cofcool.sourcebox.BaseTest;
@@ -171,6 +172,40 @@ class PhotoServiceTest extends BaseTest {
                 && photo.mimeType() != null
                 && photo.mimeType().startsWith("image/")
         ));
+    }
+
+    @Test
+    void photoTagsAreSavedAndMatchedBySmartAlbumRules() throws Exception {
+        var root = Files.createDirectories(tempDir.resolve("tagged-photo"));
+        Files.writeString(root.resolve("tagged.jpg"), "photo", StandardCharsets.UTF_8);
+        var album = await(photoService.saveAlbum(PhotoAlbum.builder()
+            .name("带标签的照片")
+            .sourceRoots(root.toString())
+            .recursive(true)
+            .build()));
+        var scan = await(photoService.scan(new JsonObject()
+            .put("albumId", album.id())
+            .put("sourceRoots", new JsonArray().add(root.toString()))
+            .put("recursive", true)));
+        awaitScan(scan.getString("jobId"));
+
+        var photo = await(photoService.findAlbumPhotos(album.id())).getFirst();
+        var tagged = await(photoService.updatePhotoTags(photo.id(), List.of("旅行", "猫")));
+        assertTrue(new JsonObject(tagged.metadataJson()).getJsonArray("tags")
+            .contains("旅行"));
+        assertEquals(photo.width(), tagged.width());
+
+        var smart = await(photoService.saveSmartAlbum(SmartAlbum.builder()
+            .name("猫咪照片")
+            .matchType("ALL")
+            .rulesJson(new JsonArray().add(new JsonObject()
+                .put("field", "tag")
+                .put("operator", "eq")
+                .put("value", "猫")).encode())
+            .enabled(true)
+            .build()));
+        assertTrue(await(photoService.findSmartAlbumPhotos(smart.id())).stream()
+            .anyMatch(matched -> matched.id().equals(photo.id())));
     }
 
     @Test

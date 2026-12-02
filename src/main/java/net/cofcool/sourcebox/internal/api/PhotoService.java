@@ -289,6 +289,34 @@ public class PhotoService {
         return photoRepository.find(id);
     }
 
+    public Future<Photo> updatePhotoTags(String id, List<String> tags) {
+        if (tags == null) {
+            return Future.failedFuture("tags are required");
+        }
+        return findPhoto(id).compose(photo -> {
+            JsonObject metadata;
+            try {
+                metadata = StringUtils.isBlank(photo.metadataJson())
+                    ? new JsonObject() : new JsonObject(photo.metadataJson());
+            } catch (Exception error) {
+                return Future.failedFuture("photo metadata is not a JSON object");
+            }
+            var normalizedTags = tags.stream()
+                .filter(StringUtils::isNotBlank)
+                .map(String::trim)
+                .distinct()
+                .toList();
+            metadata.put("tags", new JsonArray(normalizedTags));
+            var updated = new Photo(
+                photo.id(), photo.albumId(), photo.fileName(), photo.relativePath(), photo.sourcePath(),
+                photo.mimeType(), photo.sha256(), photo.size(), photo.width(), photo.height(), photo.takenAt(),
+                photo.metadataStatus(), metadata.encode(), photo.status(), photo.trashedAt(),
+                photo.createTime(), LocalDateTime.now()
+            );
+            return photoRepository.save(updated);
+        });
+    }
+
     public Future<Void> moveToTrash(String id) {
         return findPhoto(id).compose(photo ->
             photoRepository.save(new Photo(
@@ -526,6 +554,9 @@ public class PhotoService {
         var field = rule.getString("field");
         var operator = rule.getString("operator", "eq");
         var value = rule.getValue("value");
+        if ("tag".equals(field)) {
+            return matchesTagRule(photo, operator, value);
+        }
         var actual = switch (field) {
             case "mimeType" -> photo.mimeType();
             case "width" -> photo.width();
@@ -545,6 +576,33 @@ public class PhotoService {
             case "lte" -> String.valueOf(actual).compareTo(String.valueOf(value)) <= 0;
             default -> String.valueOf(actual).equals(String.valueOf(value));
         };
+    }
+
+    private boolean matchesTagRule(Photo photo, String operator, Object value) {
+        if (value == null) return false;
+        var tags = photoTags(photo).stream()
+            .map(tag -> tag.toLowerCase(Locale.ROOT))
+            .toList();
+        return switch (operator) {
+            case "in" -> value instanceof JsonArray values && values.stream()
+                .map(String::valueOf)
+                .map(tag -> tag.toLowerCase(Locale.ROOT))
+                .anyMatch(tags::contains);
+            case "contains" -> tags.stream().anyMatch(tag ->
+                tag.contains(String.valueOf(value).toLowerCase(Locale.ROOT)));
+            case "neq" -> !tags.contains(String.valueOf(value).toLowerCase(Locale.ROOT));
+            default -> tags.contains(String.valueOf(value).toLowerCase(Locale.ROOT));
+        };
+    }
+
+    private List<String> photoTags(Photo photo) {
+        if (StringUtils.isBlank(photo.metadataJson())) return List.of();
+        try {
+            var tags = new JsonObject(photo.metadataJson()).getJsonArray("tags");
+            return tags == null ? List.of() : tags.stream().map(String::valueOf).toList();
+        } catch (Exception error) {
+            return List.of();
+        }
     }
 
     private String normalizeRoots(String roots) {

@@ -46,6 +46,7 @@ import net.cofcool.sourcebox.data.PhotoAlbum
 import net.cofcool.sourcebox.data.PhotoBackupConfig
 import net.cofcool.sourcebox.data.PhotoBackupJob
 import net.cofcool.sourcebox.data.PhotoExport
+import net.cofcool.sourcebox.data.SmartAlbum
 import net.cofcool.sourcebox.data.PhotoRecord
 import net.cofcool.sourcebox.data.RecommendRecord
 import net.cofcool.sourcebox.data.ServerResponseException
@@ -255,6 +256,22 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
 
     suspend fun photoAlbumPhotos(albumId: String): List<PhotoRecord> =
         withContext(Dispatchers.IO) { actionDatabase.photoAlbumPhotos(albumId) }
+
+    suspend fun smartAlbums(): List<SmartAlbum> =
+        withContext(Dispatchers.IO) { api.smartAlbums() }
+
+    suspend fun saveSmartAlbum(album: SmartAlbum): SmartAlbum =
+        withContext(Dispatchers.IO) { api.saveSmartAlbum(album) }
+
+    suspend fun smartAlbumPhotos(albumId: String): List<PhotoRecord> =
+        withContext(Dispatchers.IO) { api.smartAlbumPhotos(albumId) }
+
+    suspend fun updatePhotoTags(photoId: String, tags: List<String>): PhotoRecord =
+        withContext(Dispatchers.IO) {
+            api.updatePhotoTags(photoId, tags).also { photo ->
+                actionDatabase.cachePhotoMetadata(photo.id, photo.metadataJson, photo.updateTime)
+            }
+        }
 
     suspend fun scanPhotoAlbum(albumId: String) =
         withContext(Dispatchers.IO) { api.scanPhotoAlbum(albumId) }
@@ -812,25 +829,23 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun createTimerNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: throw IllegalStateException("系统未提供默认闹钟铃声")
-            val alarmAudioAttributes = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-            notificationManager.createNotificationChannel(
-                NotificationChannel(
-                    TIMER_NOTIFICATION_CHANNEL,
-                    "番茄钟提醒",
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply {
-                    description = "番茄钟专注和休息阶段结束提醒"
-                    setSound(alarmSound, alarmAudioAttributes)
-                    enableVibration(true)
-                }
-            )
-        }
+        val alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            ?: throw IllegalStateException("系统未提供默认闹钟铃声")
+        val alarmAudioAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        notificationManager.createNotificationChannel(
+            NotificationChannel(
+                TIMER_NOTIFICATION_CHANNEL,
+                "番茄钟提醒",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "番茄钟专注和休息阶段结束提醒"
+                setSound(alarmSound, alarmAudioAttributes)
+                enableVibration(true)
+            }
+        )
     }
 
     private fun notifyTimer(title: String, text: String) {

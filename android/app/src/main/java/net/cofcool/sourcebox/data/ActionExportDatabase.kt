@@ -276,6 +276,17 @@ class ActionExportDatabase(context: Context) :
         )
     }
 
+    fun cachePhotoMetadata(id: String, metadataJson: String?, updateTime: String?) {
+        val values = ContentValues().apply {
+            put("metadata_json", metadataJson)
+            put("update_time", updateTime)
+        }
+        writableDatabase.transaction {
+            update(TABLE_PHOTOS, values, "id = ?", arrayOf(id))
+            update(TABLE_PENDING_PHOTOS, values, "photo_id = ?", arrayOf(id))
+        }
+    }
+
     fun photoAlbumPhotos(albumId: String): List<PhotoRecord> =
         readRows(
             readableDatabase,

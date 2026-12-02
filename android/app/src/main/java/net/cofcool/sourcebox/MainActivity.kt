@@ -66,6 +66,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MoreHoriz
@@ -157,6 +158,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONException
+import org.json.JSONObject
 import net.cofcool.sourcebox.data.ActionCheckList
 import net.cofcool.sourcebox.data.ActionDimensionCount
 import net.cofcool.sourcebox.data.ActionRecord
@@ -165,6 +168,9 @@ import net.cofcool.sourcebox.data.NoteRecord
 import net.cofcool.sourcebox.data.PhotoAlbum
 import net.cofcool.sourcebox.data.PhotoBackupConfig
 import net.cofcool.sourcebox.data.PhotoRecord
+import net.cofcool.sourcebox.data.PhotoRule
+import net.cofcool.sourcebox.data.SmartAlbum
+import net.cofcool.sourcebox.data.encodePhotoRules
 import net.cofcool.sourcebox.data.TimerRuleSettings
 import net.cofcool.sourcebox.data.TodoRecord
 import net.cofcool.sourcebox.data.ToolInfo
@@ -253,7 +259,9 @@ private fun SourceboxApp(
     var selectedTodo by remember { mutableStateOf<TodoRecord?>(null) }
     var selectedHabit by remember { mutableStateOf<ActionRecord?>(null) }
     var selectedPhotoAlbum by remember { mutableStateOf<PhotoAlbum?>(null) }
+    var selectedSmartAlbum by remember { mutableStateOf<SmartAlbum?>(null) }
     var selectedPhoto by remember { mutableStateOf<PhotoRecord?>(null) }
+    var selectedPhotoSequence by remember { mutableStateOf<List<PhotoRecord>>(emptyList()) }
     var todoReturnPage by remember { mutableStateOf("todos") }
     var bookReturnPage by remember { mutableStateOf("books") }
     var actionSearchReturnPage by remember { mutableStateOf("tools") }
@@ -304,8 +312,9 @@ private fun SourceboxApp(
             "photo-backup" -> "photos"
             "photo-detail" -> "photos"
             "photos" -> {
-                if (selectedPhotoAlbum != null) {
+                if (selectedPhotoAlbum != null || selectedSmartAlbum != null) {
                     selectedPhotoAlbum = null
+                    selectedSmartAlbum = null
                     "photos"
                 } else {
                     "more"
@@ -375,7 +384,7 @@ private fun SourceboxApp(
                                 "habit-detail" -> "习惯详情"
                                 "habit-create" -> "添加习惯"
                                 "books" -> "书籍记录"
-                                "photos" -> selectedPhotoAlbum?.name ?: "照片"
+                                "photos" -> selectedPhotoAlbum?.name ?: selectedSmartAlbum?.name ?: "照片"
                                 "photo-detail" -> "照片详情"
                                 "photo-backup" -> "照片自动备份"
                                 "timer" -> if (isTimerRuleDetail) {
@@ -602,10 +611,15 @@ private fun SourceboxApp(
                     vm = vm,
                     modifier = Modifier.padding(padding),
                     initialAlbum = selectedPhotoAlbum,
-                    onOpenAlbum = { selectedPhotoAlbum = it },
-                    onOpenPhoto = { album, photo ->
-                        selectedPhotoAlbum = album
+                    initialSmartAlbum = selectedSmartAlbum,
+                    onOpenAlbum = {
+                        selectedPhotoAlbum = it
+                        selectedSmartAlbum = null
+                    },
+                    onOpenSmartAlbum = { selectedSmartAlbum = it },
+                    onOpenPhoto = { photo, sequence ->
                         selectedPhoto = photo
+                        selectedPhotoSequence = sequence
                         page = "photo-detail"
                     }
                 )
@@ -617,7 +631,7 @@ private fun SourceboxApp(
                     PhotoDetailScreen(
                         vm = vm,
                         photo = photo,
-                        albumId = selectedPhotoAlbum?.id.orEmpty(),
+                        photoSequence = selectedPhotoSequence,
                         modifier = Modifier.padding(padding),
                         onPhotoChange = { selectedPhoto = it },
                         onDeleted = { page = "photos" }
@@ -1311,24 +1325,46 @@ private fun PhotosScreen(
     vm: ToolboxViewModel,
     modifier: Modifier,
     initialAlbum: PhotoAlbum?,
+    initialSmartAlbum: SmartAlbum?,
     onOpenAlbum: (PhotoAlbum) -> Unit,
-    onOpenPhoto: (PhotoAlbum, PhotoRecord) -> Unit
+    onOpenSmartAlbum: (SmartAlbum) -> Unit,
+    onOpenPhoto: (PhotoRecord, List<PhotoRecord>) -> Unit
 ) {
     var albums by remember { mutableStateOf<List<PhotoAlbum>>(emptyList()) }
+    var smartAlbums by remember { mutableStateOf<List<SmartAlbum>>(emptyList()) }
     var photos by remember { mutableStateOf<List<PhotoRecord>>(emptyList()) }
     var selectedAlbum by remember(initialAlbum?.id) { mutableStateOf(initialAlbum) }
+    var selectedSmartAlbum by remember(initialSmartAlbum?.id) { mutableStateOf(initialSmartAlbum) }
     var showCreate by remember { mutableStateOf(false) }
+    var showCreateSmart by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
-        try { albums = vm.photoAlbums() } catch (e: Exception) { error = e.message }
-        initialAlbum?.let { album ->
-            try { photos = vm.photoAlbumPhotos(album.id) } catch (e: Exception) { error = e.message }
+        try {
+            albums = vm.photoAlbums()
+            smartAlbums = vm.smartAlbums()
+        } catch (e: Exception) {
+            error = e.message
         }
     }
+    LaunchedEffect(initialAlbum?.id, initialSmartAlbum?.id) {
+        selectedAlbum = initialAlbum
+        selectedSmartAlbum = initialSmartAlbum
+        try {
+            photos = when {
+                initialSmartAlbum != null -> vm.smartAlbumPhotos(initialSmartAlbum.id)
+                initialAlbum != null -> vm.photoAlbumPhotos(initialAlbum.id)
+                else -> emptyList()
+            }
+        } catch (e: Exception) {
+            error = e.message
+        }
+    }
+
     fun openAlbum(album: PhotoAlbum) {
         selectedAlbum = album
+        selectedSmartAlbum = null
         onOpenAlbum(album)
         photos = emptyList()
         scope.launch {
@@ -1336,17 +1372,29 @@ private fun PhotosScreen(
         }
     }
 
+    fun openSmartAlbum(album: SmartAlbum) {
+        selectedSmartAlbum = album
+        selectedAlbum = null
+        onOpenSmartAlbum(album)
+        photos = emptyList()
+        scope.launch {
+            try { photos = vm.smartAlbumPhotos(album.id) } catch (e: Exception) { error = e.message }
+        }
+    }
+
     Column(modifier
         .fillMaxSize()
         .padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (selectedAlbum == null) {
+        if (selectedAlbum == null && selectedSmartAlbum == null) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("相册", modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                OutlinedButton(onClick = { showCreateSmart = true }) { Text("智能相册") }
+                Spacer(Modifier.width(8.dp))
                 OutlinedButton(onClick = { showCreate = true }) { Text("新建相册") }
             }
             if (error != null) Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
-            if (albums.isEmpty()) {
-                EmptyState("暂无相册。可新建相册并配置一个或多个图片目录。")
+            if (albums.isEmpty() && smartAlbums.isEmpty()) {
+                EmptyState("暂无相册。可新建相册或创建按标签筛选的智能相册。")
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
@@ -1354,6 +1402,9 @@ private fun PhotosScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (albums.isNotEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        Text("普通相册", fontWeight = FontWeight.SemiBold)
+                    }
                     items(albums, key = { it.id }) { album ->
                         Card(onClick = { openAlbum(album) }, modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1364,11 +1415,27 @@ private fun PhotosScreen(
                             }
                         }
                     }
+                    if (smartAlbums.isNotEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        Text("智能相册", fontWeight = FontWeight.SemiBold)
+                    }
+                    items(smartAlbums, key = { "smart-${it.id}" }) { album ->
+                        Card(onClick = { openSmartAlbum(album) }, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Default.Search, contentDescription = null)
+                                Text(album.name, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "按标签自动匹配",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
                 }
             }
         } else {
+            if (error != null) Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
             if (photos.isEmpty()) {
-                EmptyState("相册中暂无照片")
+                EmptyState(if (selectedSmartAlbum != null) "没有符合规则的照片" else "相册中暂无照片")
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
@@ -1377,7 +1444,7 @@ private fun PhotosScreen(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     items(photos, key = { it.id }) { photo ->
-                        Card(onClick = { onOpenPhoto(selectedAlbum!!, photo) },
+                        Card(onClick = { onOpenPhoto(photo, photos) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(1f)) {
@@ -1424,6 +1491,59 @@ private fun PhotosScreen(
                 }) { Text("创建并扫描") }
             },
             dismissButton = { TextButton(onClick = { showCreate = false }) { Text("取消") } }
+        )
+    }
+
+    if (showCreateSmart) {
+        var name by remember { mutableStateOf("") }
+        var tags by remember { mutableStateOf("") }
+        var matchType by remember { mutableStateOf("ANY") }
+        AlertDialog(
+            onDismissRequest = { showCreateSmart = false },
+            title = { Text("新建智能相册") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(name, { name = it }, label = { Text("相册名称") })
+                    OutlinedTextField(
+                        tags, { tags = it },
+                        label = { Text("匹配标签（逗号分隔）") },
+                        supportingText = { Text("照片详情中维护标签，智能相册会自动匹配") }
+                    )
+                    TextButton(onClick = {
+                        matchType = if (matchType == "ANY") "ALL" else "ANY"
+                    }) {
+                        Text(if (matchType == "ANY") "匹配方式：任一标签" else "匹配方式：全部标签")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val ruleTags = tags.split(',', '，')
+                        .map(String::trim)
+                        .filter(String::isNotEmpty)
+                        .distinct()
+                    if (name.isBlank() || ruleTags.isEmpty()) return@TextButton
+                    scope.launch {
+                        try {
+                            vm.saveSmartAlbum(SmartAlbum(
+                                name = name.trim(),
+                                matchType = matchType,
+                                rulesJson = encodePhotoRules(ruleTags.map {
+                                    PhotoRule(field = "tag", value = it)
+                                })
+                            ))
+                            smartAlbums = vm.smartAlbums()
+                            showCreateSmart = false
+                            error = null
+                        } catch (e: Exception) {
+                            error = e.message
+                        }
+                    }
+                }) { Text("创建") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateSmart = false }) { Text("取消") }
+            }
         )
     }
 }
@@ -1687,11 +1807,32 @@ private fun PhotoBackupScreen(
     }
 }
 
+private fun photoTags(photo: PhotoRecord): List<String> = try {
+    val tags = JSONObject(photo.metadataJson ?: "{}").optJSONArray("tags")
+    (0 until (tags?.length() ?: 0)).mapNotNull { tags?.optString(it) }
+} catch (_: JSONException) {
+    emptyList()
+}
+
+private fun photoMetadataText(photo: PhotoRecord): String = try {
+    JSONObject(photo.metadataJson ?: "{}").toString(2)
+} catch (_: JSONException) {
+    photo.metadataJson ?: "暂无元数据"
+}
+
+@Composable
+private fun PhotoInfoRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth()) {
+        Text(label, Modifier.width(76.dp), style = MaterialTheme.typography.bodySmall)
+        Text(value.ifBlank { "未知" }, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
 @Composable
 private fun PhotoDetailScreen(
     vm: ToolboxViewModel,
     photo: PhotoRecord,
-    albumId: String,
+    photoSequence: List<PhotoRecord>,
     modifier: Modifier,
     onPhotoChange: (PhotoRecord) -> Unit,
     onDeleted: () -> Unit
@@ -1700,20 +1841,17 @@ private fun PhotoDetailScreen(
     val scope = rememberCoroutineScope()
     val density = androidx.compose.ui.platform.LocalDensity.current
     val swipeThreshold = with(density) { 64.dp.toPx() }
-    var albumPhotos by remember(albumId) { mutableStateOf<List<PhotoRecord>>(emptyList()) }
-    var controlsVisible by remember(photo.id) { mutableStateOf(false) }
-
-    LaunchedEffect(albumId) {
-        if (albumId.isNotBlank()) {
-            albumPhotos = vm.photoAlbumPhotos(albumId)
-        }
+    var showMetadata by remember(photo.id) { mutableStateOf(false) }
+    var tagInput by remember(photo.id, photo.metadataJson) {
+        mutableStateOf(photoTags(photo).joinToString(", "))
     }
+    var controlsVisible by remember(photo.id) { mutableStateOf(false) }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
-            .pointerInput(albumPhotos, photo.id) {
+            .pointerInput(photoSequence, photo.id) {
                 var horizontalDrag = 0f
                 detectHorizontalDragGestures(
                     onHorizontalDrag = { change, dragAmount ->
@@ -1721,11 +1859,11 @@ private fun PhotoDetailScreen(
                         horizontalDrag += dragAmount
                     },
                     onDragEnd = {
-                        val currentIndex = albumPhotos.indexOfFirst { it.id == photo.id }
+                        val currentIndex = photoSequence.indexOfFirst { it.id == photo.id }
                         if (currentIndex >= 0 && kotlin.math.abs(horizontalDrag) >= swipeThreshold) {
                             val nextIndex =
                                 if (horizontalDrag < 0) currentIndex + 1 else currentIndex - 1
-                            albumPhotos.getOrNull(nextIndex)?.let(onPhotoChange)
+                            photoSequence.getOrNull(nextIndex)?.let(onPhotoChange)
                         }
                         horizontalDrag = 0f
                     },
@@ -1747,9 +1885,13 @@ private fun PhotoDetailScreen(
                     .fillMaxWidth()
                     .background(Color.Black.copy(alpha = 0.55f))
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.Center,
+                horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                IconButton(onClick = { showMetadata = true }) {
+                    Icon(Icons.Default.Info, contentDescription = "照片详情",
+                        tint = Color.White)
+                }
                 IconButton(onClick = {
                     val share = Intent(Intent.ACTION_SEND).apply {
                         type = photo.mimeType ?: "image/*"
@@ -1760,7 +1902,6 @@ private fun PhotoDetailScreen(
                     Icon(Icons.Default.Share, contentDescription = "分享",
                         tint = Color.White)
                 }
-                Spacer(Modifier.width(32.dp))
                 IconButton(onClick = {
                     scope.launch {
                         try {
@@ -1773,7 +1914,6 @@ private fun PhotoDetailScreen(
                 }) {
                     Icon(Icons.Default.Download, contentDescription = "下载照片", tint = Color.White)
                 }
-                Spacer(Modifier.width(32.dp))
                 IconButton(onClick = {
                     scope.launch {
                         try {
@@ -1791,7 +1931,6 @@ private fun PhotoDetailScreen(
                 }) {
                     Icon(Icons.Default.Wallpaper, contentDescription = "设置为壁纸", tint = Color.White)
                 }
-                Spacer(Modifier.width(32.dp))
                 IconButton(onClick = {
                     scope.launch {
                         try { vm.trashPhoto(photo.id); onDeleted() } catch (_: Exception) {}
@@ -1801,6 +1940,78 @@ private fun PhotoDetailScreen(
                         tint = Color.White)
                 }
             }
+        }
+
+        if (showMetadata) {
+            AlertDialog(
+                onDismissRequest = { showMetadata = false },
+                title = { Text("照片详情") },
+                text = {
+                    Column(
+                        Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("照片信息", fontWeight = FontWeight.SemiBold)
+                        PhotoInfoRow("文件名", photo.fileName)
+                        PhotoInfoRow("文件大小", formatFileSize(photo.size))
+                        PhotoInfoRow(
+                            "照片时间",
+                            photo.takenAt?.replace('T', ' ') ?: "未知"
+                        )
+                        PhotoInfoRow(
+                            "添加时间",
+                            photo.createTime?.replace('T', ' ') ?: "未知"
+                        )
+                        PhotoInfoRow(
+                            "图片尺寸",
+                            if (photo.width != null && photo.height != null) {
+                                "${photo.width} × ${photo.height}"
+                            } else {
+                                "未知"
+                            }
+                        )
+                        PhotoInfoRow("文件类型", photo.mimeType.orEmpty())
+                        PhotoInfoRow("相对路径", photo.relativePath)
+                        Text("元数据", fontWeight = FontWeight.SemiBold)
+                        SelectionContainer {
+                            Text(
+                                photoMetadataText(photo),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        OutlinedTextField(
+                            value = tagInput,
+                            onValueChange = { tagInput = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("标签") },
+                            supportingText = { Text("多个标签用逗号分隔") }
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val tags = tagInput.split(',', '，')
+                            .map(String::trim)
+                            .filter(String::isNotEmpty)
+                            .distinctBy { it.lowercase() }
+                        scope.launch {
+                            try {
+                                onPhotoChange(vm.updatePhotoTags(photo.id, tags))
+                                showMetadata = false
+                            } catch (e: Exception) {
+                                Toast.makeText(
+                                    context,
+                                    "保存标签失败：${e.message}",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    }) { Text("保存标签") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showMetadata = false }) { Text("关闭") }
+                }
+            )
         }
     }
 }
@@ -4669,9 +4880,9 @@ private fun TimerScreen(
         Text("已完成 ${timer.completedCycles} 个周期")
 
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("每日专注与休息统计", style = MaterialTheme.typography.titleMedium)
+            Text("每日统计", style = MaterialTheme.typography.titleMedium)
             if (vm.timerDailyStats.isEmpty()) {
-                Text("暂无计时记录", style = MaterialTheme.typography.bodySmall)
+                Text("暂无记录", style = MaterialTheme.typography.bodySmall)
             } else {
                 vm.timerDailyStats.forEach { statistic ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

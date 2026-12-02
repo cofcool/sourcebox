@@ -246,6 +246,13 @@ data class SmartAlbum(
 )
 
 @Serializable
+data class PhotoRule(
+    val field: String,
+    val operator: String = "eq",
+    val value: String
+)
+
+@Serializable
 data class PhotoExport(
     val albums: List<PhotoAlbum> = emptyList(),
     val photos: List<PhotoRecord> = emptyList(),
@@ -280,6 +287,8 @@ private val json = Json {
     encodeDefaults = true
     explicitNulls = false
 }
+
+fun encodePhotoRules(rules: List<PhotoRule>): String = json.encodeToString(rules)
 
 class SourceboxApi(context: Context) {
     private val appContext = context.applicationContext
@@ -828,6 +837,28 @@ class SourceboxApi(context: Context) {
 
     suspend fun photoAlbumPhotos(albumId: String): List<PhotoRecord> =
         json.decodeFromString(request("/photo/albums/${Uri.encode(albumId)}/photos"))
+
+    suspend fun smartAlbums(): List<SmartAlbum> =
+        json.decodeFromString(request("/photo/smart-albums"))
+
+    suspend fun saveSmartAlbum(album: SmartAlbum): SmartAlbum =
+        json.decodeFromString(request(
+            "/photo/smart-albums",
+            "POST",
+            json.encodeToString(album)
+        ))
+
+    suspend fun smartAlbumPhotos(albumId: String): List<PhotoRecord> =
+        json.decodeFromString(
+            request("/photo/smart-albums/${Uri.encode(albumId)}/photos")
+        )
+
+    suspend fun updatePhotoTags(photoId: String, tags: List<String>): PhotoRecord =
+        json.decodeFromString(request(
+            "/photo/photos/${Uri.encode(photoId)}/tags",
+            "PUT",
+            json.encodeToString(mapOf("tags" to tags))
+        ))
 
     suspend fun scanPhotoAlbum(albumId: String): JsonElement =
         json.parseToJsonElement(request(

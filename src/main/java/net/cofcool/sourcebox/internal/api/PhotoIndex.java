@@ -78,6 +78,14 @@ public class PhotoIndex {
         });
 
         router.get("/photos/:id").respond(r -> service.findPhoto(r.pathParam("id")));
+        router.put("/photos/:id/tags").respond(r -> {
+            var tags = r.body().asJsonObject().getJsonArray("tags");
+            if (tags == null) return Future.failedFuture("tags are required");
+            return service.updatePhotoTags(
+                r.pathParam("id"),
+                tags.stream().map(Object::toString).toList()
+            );
+        });
         router.delete("/photos/:id").respond(r -> service.moveToTrash(r.pathParam("id")).map("ok"));
         router.post("/photos/:id/restore").respond(r -> service.restorePhoto(r.pathParam("id")).map("ok"));
         router.get("/photos/:id/content").handler(r -> service.findPhoto(r.pathParam("id"))

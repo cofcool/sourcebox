@@ -1,6 +1,10 @@
 package net.cofcool.sourcebox;
 
 import java.io.File;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import net.cofcool.sourcebox.Tool.RunnerType;
 import net.cofcool.sourcebox.logging.Logger;
 import net.cofcool.sourcebox.logging.LoggerFactory;
@@ -55,8 +59,19 @@ class AppTest {
     }
 
     @Test
-    void runWithJsonArgs() throws Exception {
-        App.main(new String[]{"--jsonArgs=" + ToolName.converts.name()});
+    void jsonArgsReadsToolDefaultsFromGlobalConfig() throws Exception {
+        Files.writeString(new File(file, "mytool.cfg").toPath(), "converts.cmd=md5\n");
+        var originalOut = System.out;
+        var output = new ByteArrayOutputStream();
+        try (var capturedOut = new PrintStream(output, true, StandardCharsets.UTF_8)) {
+            System.setOut(capturedOut);
+            App.main(new String[]{"--jsonArgs=" + ToolName.converts.name()});
+        } finally {
+            System.setOut(originalOut);
+        }
+        var json = output.toString(StandardCharsets.UTF_8);
+        Assertions.assertTrue(json.contains("\"key\":\"cmd\""));
+        Assertions.assertTrue(json.contains("\"val\":\"md5\""));
     }
 
     @Test

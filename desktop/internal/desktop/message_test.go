@@ -18,3 +18,22 @@ func TestIsErrorMessage(t *testing.T) {
 		}
 	}
 }
+
+func TestShouldShowErrorToastOnlyOnceUntilMessageClears(t *testing.T) {
+	w := &Workspace{message: "保存失败：network unavailable"}
+	if !w.shouldShowErrorToast() {
+		t.Fatal("expected a new error to display a toast")
+	}
+	if w.shouldShowErrorToast() {
+		t.Fatal("the same error should not re-add its toast on every render")
+	}
+
+	w.message = "操作成功"
+	if w.shouldShowErrorToast() {
+		t.Fatal("a success message should not display an error toast")
+	}
+	w.message = "保存失败：network unavailable"
+	if !w.shouldShowErrorToast() {
+		t.Fatal("the same error should display again after the message clears")
+	}
+}

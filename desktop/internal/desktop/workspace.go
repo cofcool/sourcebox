@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strconv"
@@ -15,98 +16,113 @@ import (
 )
 
 type Workspace struct {
-	services               *service.Services
-	page                   string
-	message                string
-	syncMessage            string
-	lastErrorToast         string
-	windowTitle            string
-	lastRun                string
-	backend                string
-	username               string
-	password               string
-	testPath               string
-	name                   string
-	executable             string
-	argsJSON               string
-	workingDir             string
-	timeout                string
-	commands               []store.Command
-	history                []store.History
-	actions                []store.SourceboxActionSummary
-	records                []store.SourceboxActionSummary
-	notes                  []store.SourceboxNote
-	photos                 []store.SourceboxPhotoSummary
-	todos                  []store.SourceboxActionSummary
-	mainWindow             *mygo.Window
-	todoTitle              string
-	todoRemark             string
-	todoDialogOpen         bool
-	todoDialogID           string
-	todoDialogTitle        string
-	todoDialogRemark       string
-	todoDialogState        string
-	todoDialogStart        string
-	todoDialogEnd          string
-	todoDialogCreated      string
-	recordQuery            string
-	recordStateFilter      string
-	recordCategoryFilter   string
-	recordFilterKey        string
-	recordPageNumber       int
-	recordDialogOpen       bool
-	recordDialogAction     store.SourceboxAction
-	recordDialogName       string
-	recordDialogRemark     string
-	recordDialogCategory   string
-	recordDialogLabels     string
-	recordDialogRefs       string
-	recordDialogStart      string
-	recordDialogEnd        string
-	recordDialogDuration   string
-	recordDialogState      string
-	recordDialogComments   []store.SourceboxActionComment
-	recordDialogChecklists []*store.SourceboxChecklist
-	recordCommentInput     string
-	recordCommentTab       int
-	recordChecklistName    string
-	recordChecklistLast    string
-	timerName              string
-	timerWorkInput         string
-	timerBreakInput        string
-	timerWorkMinutes       int
-	timerBreakMinutes      int
-	timerRuleID            string
-	timerRunning           bool
-	timerPaused            bool
-	timerWorkPhase         bool
-	timerRemaining         time.Duration
-	timerDeadline          time.Time
-	timerPhaseStarted      time.Time
-	timerElapsed           time.Duration
-	timerStop              chan struct{}
-	timerGeneration        uint64
-	timerCycles            int
-	timerSaving            bool
-	restOverlay            *mygo.Window
+	services                *service.Services
+	page                    string
+	message                 string
+	syncMessage             string
+	lastErrorToast          string
+	windowTitle             string
+	lastRun                 string
+	backend                 string
+	username                string
+	password                string
+	testPath                string
+	name                    string
+	executable              string
+	argsJSON                string
+	workingDir              string
+	timeout                 string
+	commands                []store.Command
+	history                 []store.History
+	cliToolIDs              []string
+	cliToolArguments        map[string][]service.CLIToolArgument
+	cliToolArgumentsLoaded  map[string]bool
+	cliToolArgumentsLoading map[string]bool
+	cliToolArgumentsError   map[string]string
+	cliToolValues           map[string]map[string]*string
+	cliToolOutput           string
+	cliToolRunning          bool
+	cliToolCancel           context.CancelFunc
+	actions                 []store.SourceboxActionSummary
+	records                 []store.SourceboxActionSummary
+	notes                   []store.SourceboxNote
+	photos                  []store.SourceboxPhotoSummary
+	todos                   []store.SourceboxActionSummary
+	mainWindow              *mygo.Window
+	todoTitle               string
+	todoRemark              string
+	todoDialogOpen          bool
+	todoDialogID            string
+	todoDialogTitle         string
+	todoDialogRemark        string
+	todoDialogState         string
+	todoDialogStart         string
+	todoDialogEnd           string
+	todoDialogCreated       string
+	recordQuery             string
+	recordStateFilter       string
+	recordCategoryFilter    string
+	recordFilterKey         string
+	recordPageNumber        int
+	recordDialogOpen        bool
+	recordDialogAction      store.SourceboxAction
+	recordDialogName        string
+	recordDialogRemark      string
+	recordDialogCategory    string
+	recordDialogLabels      string
+	recordDialogRefs        string
+	recordDialogStart       string
+	recordDialogEnd         string
+	recordDialogDuration    string
+	recordDialogState       string
+	recordDialogComments    []store.SourceboxActionComment
+	recordDialogChecklists  []*store.SourceboxChecklist
+	recordCommentInput      string
+	recordCommentTab        int
+	recordChecklistName     string
+	recordChecklistLast     string
+	timerName               string
+	timerWorkInput          string
+	timerBreakInput         string
+	timerWorkMinutes        int
+	timerBreakMinutes       int
+	timerRuleID             string
+	timerRunning            bool
+	timerPaused             bool
+	timerWorkPhase          bool
+	timerRemaining          time.Duration
+	timerDeadline           time.Time
+	timerPhaseStarted       time.Time
+	timerElapsed            time.Duration
+	timerStop               chan struct{}
+	timerGeneration         uint64
+	timerCycles             int
+	timerSaving             bool
+	restOverlay             *mygo.Window
 }
 
 func NewWorkspace(services *service.Services) *Workspace {
 	w := &Workspace{
-		services:          services,
-		page:              "today",
-		backend:           services.BackendURL(),
-		testPath:          "/health",
-		argsJSON:          "[]",
-		timeout:           "30",
-		timerName:         "专注",
-		timerWorkInput:    "40",
-		timerBreakInput:   "5",
-		timerWorkMinutes:  40,
-		timerBreakMinutes: 5,
-		timerWorkPhase:    true,
-		timerRemaining:    40 * time.Minute,
-		recordPageNumber:  1,
+		services:                services,
+		page:                    "today",
+		backend:                 services.BackendURL(),
+		testPath:                "/health",
+		argsJSON:                "[]",
+		timeout:                 "30",
+		timerName:               "专注",
+		timerWorkInput:          "40",
+		timerBreakInput:         "5",
+		timerWorkMinutes:        40,
+		timerBreakMinutes:       5,
+		timerWorkPhase:          true,
+		timerRemaining:          40 * time.Minute,
+		recordPageNumber:        1,
+		cliToolIDs:              service.KnownCLIToolIDs(),
+		cliToolArguments:        make(map[string][]service.CLIToolArgument),
+		cliToolArgumentsLoaded:  make(map[string]bool),
+		cliToolArgumentsLoading: make(map[string]bool),
+		cliToolArgumentsError:   make(map[string]string),
+		cliToolValues:           make(map[string]map[string]*string),
 	}
 	w.refresh()
 	w.loadTimerPreferences()
@@ -145,12 +161,14 @@ func (w *Workspace) View(c *ui.Context) {
 				ui.SidebarItem(c, "habits", nil, "习惯")
 				ui.SidebarItem(c, "tasks", nil, "任务")
 				ui.SidebarItem(c, "timer", nil, "番茄钟")
-			})
-			ui.SidebarSection(c, "更多", nil, func() {
-				ui.SidebarItem(c, "notes", nil, "便笺")
 				ui.SidebarItem(c, "books", nil, "书籍")
 				ui.SidebarItem(c, "photos", nil, "照片")
 				ui.SidebarItem(c, "server-tools", nil, "服务端工具")
+			})
+			ui.SidebarSection(c, "命令行工具", nil, func() {
+				for _, toolID := range w.cliToolIDs {
+					ui.SidebarItem(c, cliToolPageID(toolID), nil, toolID)
+				}
 			})
 			ui.SidebarSection(c, "桌面工具", nil, func() {
 				ui.SidebarItem(c, "commands", nil, "本地命令")
@@ -181,21 +199,22 @@ func (w *Workspace) View(c *ui.Context) {
 					case "settings":
 						w.settingsPage(c)
 					default:
-						w.page = "today"
-						w.today(c)
+						if toolID, ok := cliToolIDFromPage(w.page); ok {
+							w.cliToolPage(c, toolID)
+						} else {
+							w.page = "today"
+							w.today(c)
+						}
 					}
 				})
 			})
 		})
 	})
-	if isErrorMessage(w.message) && w.message != w.lastErrorToast {
+	if w.shouldShowErrorToast() {
 		c.AddToast(ui.Toast{
 			ID:    "workspace-error",
 			Title: "操作失败", Description: w.message, Type: "error",
 		})
-		w.lastErrorToast = w.message
-	} else {
-		w.lastErrorToast = ""
 	}
 	ui.Modal(c, &w.todoDialogOpen, func() {
 		ui.Column(c).Width(560).Padding(24).Gap(14).
@@ -311,7 +330,22 @@ func (w *Workspace) View(c *ui.Context) {
 	})
 }
 
+func (w *Workspace) shouldShowErrorToast() bool {
+	if !isErrorMessage(w.message) {
+		w.lastErrorToast = ""
+		return false
+	}
+	if w.message == w.lastErrorToast {
+		return false
+	}
+	w.lastErrorToast = w.message
+	return true
+}
+
 func (w *Workspace) pageTitle() string {
+	if toolID, ok := cliToolIDFromPage(w.page); ok {
+		return toolID
+	}
 	switch w.page {
 	case "today":
 		return "今日"
@@ -343,7 +377,7 @@ func (w *Workspace) pageTitle() string {
 }
 
 func (w *Workspace) timerPage(c *ui.Context) {
-	w.panel(c, "番茄钟规则", "可使用 Android 计时规则，也可以在下方设置桌面计时。", func() {
+	w.panel(c, "番茄钟规则", "在下方设置桌面计时", func() {
 		for _, action := range w.actions {
 			workMinutes, breakMinutes, ok := parseTimerRule(action.Remark)
 			if action.Type != "timer" || !ok {
@@ -510,6 +544,186 @@ func (w *Workspace) module(c *ui.Context) {
 			}
 		})
 	}
+}
+
+func (w *Workspace) cliToolPage(c *ui.Context, id string) {
+	if !hasCLITool(w.cliToolIDs, id) {
+		w.panel(c, "CLI 工具", "此工具不在桌面端支持列表中。", func() {
+			ui.Text(c, id).FontSize(12)
+		})
+		return
+	}
+	if !w.cliToolArgumentsLoaded[id] {
+		if !w.cliToolArgumentsLoading[id] && w.cliToolArgumentsError[id] == "" {
+			w.loadCLIToolArguments(id)
+		}
+		w.panel(c, id, "", func() {
+			if w.cliToolArgumentsLoading[id] {
+				ui.Text(c, "正在读取工具参数…").FontSize(12)
+			} else if message := w.cliToolArgumentsError[id]; message != "" {
+				ui.Text(c, message).FontSize(12)
+				if ui.Button(c, "重新读取参数").Clicked() {
+					delete(w.cliToolArgumentsError, id)
+					w.loadCLIToolArguments(id)
+				}
+			}
+		})
+		return
+	}
+
+	tool := service.CLITool{ID: id, Arguments: w.cliToolArguments[id]}
+	w.ensureCLIToolValues(tool)
+	w.panel(c, tool.ID, "", func() {
+		for _, argument := range tool.Arguments {
+			value := w.cliToolValues[tool.ID][argument.Key]
+			label := "--" + argument.Key
+			if argument.Required {
+				label += " *"
+			}
+			ui.Column(c).FillWidth().Gap(5).Children(func() {
+				ui.Text(c, label).FontSize(13).Bold()
+				ui.TextInput(c, value).Placeholder(argument.Demo).FillWidth()
+				if argument.Description != "" {
+					ui.Text(c, argument.Description).FontSize(11)
+				}
+			})
+		}
+	})
+	w.panel(c, "执行", "按参数配置启动本机 sourcebox CLI。", func() {
+		values := w.cliToolValuesFor(tool)
+		preview, err := w.services.CLIToolCommandPreview(tool, values)
+		if err != nil {
+			preview = "sourcebox --tool=" + tool.ID
+		}
+		ui.Text(c, preview).FontSize(12)
+		if w.cliToolRunning {
+			ui.Text(c, "正在执行…").FontSize(12)
+			if ui.Button(c, "强制结束（Ctrl+C）").Clicked() {
+				w.stopCLITool()
+			}
+		} else if ui.PrimaryButton(c, "执行命令").Clicked() {
+			w.executeCLITool(tool)
+		}
+	})
+	if w.cliToolOutput != "" {
+		w.panel(c, "执行结果日志", "", func() {
+			ui.TextArea(c, &w.cliToolOutput).ReadOnly(true).Height(220).FillWidth()
+		})
+	}
+}
+
+func (w *Workspace) loadCLIToolArguments(toolID string) {
+	if w.cliToolArgumentsLoading[toolID] || w.mainWindow == nil {
+		return
+	}
+	w.cliToolArgumentsLoading[toolID] = true
+	window := w.mainWindow
+	go func() {
+		arguments, err := w.services.CLIToolArguments(toolID)
+		window.Update(func() {
+			w.cliToolArgumentsLoading[toolID] = false
+			if err != nil {
+				w.cliToolArgumentsError[toolID] = "读取 CLI 工具参数失败：" + err.Error()
+				return
+			}
+			w.cliToolArguments[toolID] = arguments
+			w.cliToolArgumentsLoaded[toolID] = true
+			delete(w.cliToolArgumentsError, toolID)
+			w.ensureCLIToolValues(service.CLITool{ID: toolID, Arguments: arguments})
+		})
+	}()
+}
+
+func (w *Workspace) ensureCLIToolValues(tool service.CLITool) {
+	if w.cliToolValues == nil {
+		w.cliToolValues = make(map[string]map[string]*string)
+	}
+	values := w.cliToolValues[tool.ID]
+	if values == nil {
+		values = make(map[string]*string, len(tool.Arguments))
+		w.cliToolValues[tool.ID] = values
+	}
+	for _, argument := range tool.Arguments {
+		if values[argument.Key] == nil {
+			value := argument.DefaultValue
+			values[argument.Key] = &value
+		}
+	}
+}
+
+func (w *Workspace) cliToolValuesFor(tool service.CLITool) map[string]string {
+	values := make(map[string]string, len(tool.Arguments))
+	for _, argument := range tool.Arguments {
+		if value := w.cliToolValues[tool.ID][argument.Key]; value != nil {
+			values[argument.Key] = *value
+		}
+	}
+	return values
+}
+
+func (w *Workspace) executeCLITool(tool service.CLITool) {
+	if w.cliToolRunning {
+		return
+	}
+	window := w.mainWindow
+	if window == nil {
+		w.cliToolOutput = "执行失败：主窗口尚未就绪。"
+		return
+	}
+	values := w.cliToolValuesFor(tool)
+	commandPreview, previewErr := w.services.CLIToolCommandPreview(tool, values)
+	if previewErr != nil {
+		commandPreview = "sourcebox --tool=" + tool.ID
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	w.cliToolCancel = cancel
+	w.cliToolRunning = true
+	w.cliToolOutput = fmt.Sprintf("命令：%s\n", commandPreview)
+	go func() {
+		result, err := w.services.RunCLITool(ctx, tool, values, func(stream, chunk string) {
+			window.Update(func() {
+				if stream == "stderr" {
+					chunk = "[stderr] " + chunk
+				}
+				w.cliToolOutput += chunk
+			})
+		})
+		window.Update(func() {
+			w.cliToolRunning = false
+			w.cliToolCancel = nil
+			if err != nil {
+				w.cliToolOutput += "\n\n执行失败：" + err.Error()
+				return
+			}
+			w.cliToolOutput += fmt.Sprintf(
+				"\n\n退出码：%d\n用时：%d ms", result.ExitCode, result.DurationMS,
+			)
+		})
+	}()
+}
+
+func (w *Workspace) stopCLITool() {
+	if w.cliToolCancel != nil {
+		w.cliToolCancel()
+	}
+}
+
+func cliToolPageID(id string) string {
+	return "cli-tool:" + id
+}
+
+func cliToolIDFromPage(page string) (string, bool) {
+	id, ok := strings.CutPrefix(page, "cli-tool:")
+	return id, ok && id != ""
+}
+
+func hasCLITool(toolIDs []string, id string) bool {
+	for _, toolID := range toolIDs {
+		if toolID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *Workspace) todoPage(c *ui.Context) {

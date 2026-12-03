@@ -118,7 +118,20 @@ public class App {
                 .filter(t -> t.name().name().equals(jsonArgs.val()))
                 .findAny()
                 .orElseThrow(() -> new IllegalArgumentException("Unknown tool: " + jsonArgs.val()));
-           System.out.println(JsonUtil.toJson(tool.config().values().stream().sorted(Comparator.comparing(Arg::key)).toList()));
+            var globalConfig = new Args(cfg);
+            var arguments = tool.config().values().stream()
+                .map(argument -> {
+                    var configured = globalConfig.get(tool.name().name() + "." + argument.key());
+                    return configured != null && configured.val() != null
+                        ? new Arg(
+                            argument.key(), configured.val(), argument.desc(),
+                            argument.required(), argument.demo()
+                        )
+                        : argument;
+                })
+                .sorted(Comparator.comparing(Arg::key))
+                .toList();
+            System.out.println(JsonUtil.toJson(arguments));
             return;
         }
 

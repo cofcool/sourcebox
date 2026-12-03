@@ -27,7 +27,7 @@ func main() {
 	workspace := desktop.NewWorkspace(services)
 	mygo.App.WhenReady(func() {
 		window := mygo.NewWindow(mygo.WindowOptions{
-			Title:     "TheSourceBox",
+			Title:     "今日",
 			Width:     1180,
 			Height:    780,
 			MinWidth:  850,

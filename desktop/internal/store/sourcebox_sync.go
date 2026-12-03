@@ -114,6 +114,29 @@ VALUES('action',?,'delete')`, actionID)
 	return err
 }
 
+func (s *Store) GetSourceboxAction(actionID string) (SourceboxAction, error) {
+	if actionID == "" {
+		return SourceboxAction{}, errors.New("action ID is required")
+	}
+	changes, err := s.SourceboxPendingChanges()
+	if err != nil {
+		return SourceboxAction{}, err
+	}
+	for i := len(changes) - 1; i >= 0; i-- {
+		change := changes[i]
+		if change.EntityID != actionID {
+			continue
+		}
+		if change.Operation == "delete" {
+			return SourceboxAction{}, sql.ErrNoRows
+		}
+		if change.Action != nil {
+			return *change.Action, nil
+		}
+	}
+	return readSourceboxAction(s.db, actionID)
+}
+
 func (s *Store) CompleteSourceboxChange(change SourceboxPendingChange) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -218,13 +241,27 @@ FROM sourcebox_actions`)
 }
 
 func readPendingAction(db *sql.DB, pendingID int64) (SourceboxAction, error) {
+	return scanSourceboxAction(db.QueryRow(`SELECT id,name,icon,action_index,device,type,state,category,rating,comments_json,labels,
+refs,remark,start_at,end_at,duration,create_time,update_time
+FROM sourcebox_pending_actions WHERE pending_id=?`, pendingID))
+}
+
+func readSourceboxAction(db *sql.DB, actionID string) (SourceboxAction, error) {
+	return scanSourceboxAction(db.QueryRow(`SELECT id,name,icon,action_index,device,type,state,category,rating,comments_json,labels,
+refs,remark,start_at,end_at,duration,create_time,update_time
+FROM sourcebox_actions WHERE id=?`, actionID))
+}
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanSourceboxAction(row rowScanner) (SourceboxAction, error) {
 	var action SourceboxAction
 	var comments string
 	var icon, index, device, category, labels, refs, remark, start, end, createTime, updateTime sql.NullString
 	var rating, duration sql.NullInt64
-	err := db.QueryRow(`SELECT id,name,icon,action_index,device,type,state,category,rating,comments_json,labels,
-refs,remark,start_at,end_at,duration,create_time,update_time
-FROM sourcebox_pending_actions WHERE pending_id=?`, pendingID).Scan(
+	err := row.Scan(
 		&action.ID, &action.Name, &icon, &index, &device, &action.Type, &action.State,
 		&category, &rating, &comments, &labels, &refs, &remark, &start, &end, &duration,
 		&createTime, &updateTime)

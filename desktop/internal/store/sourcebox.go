@@ -516,7 +516,7 @@ func (s *Store) SourceboxCounts() (SourceboxCounts, error) {
 }
 
 func (s *Store) ListSourceboxActions(actionType string, limit int) ([]SourceboxActionSummary, error) {
-	if limit <= 0 || limit > 500 {
+	if limit < 0 || limit > 500 {
 		limit = 100
 	}
 	actions, err := s.effectiveSourceboxActionSummaries()
@@ -527,7 +527,7 @@ func (s *Store) ListSourceboxActions(actionType string, limit int) ([]SourceboxA
 	for _, action := range actions {
 		if actionType == "" || action.Type == actionType {
 			out = append(out, action)
-			if len(out) == limit {
+			if limit > 0 && len(out) == limit {
 				break
 			}
 		}

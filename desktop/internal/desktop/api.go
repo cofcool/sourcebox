@@ -47,10 +47,6 @@ func (a *API) FullSyncSourceboxData() (store.SourceboxCounts, error) {
 	return a.services.FullSyncSourceboxData()
 }
 
-func (a *API) SourceboxCounts() (store.SourceboxCounts, error) {
-	return a.services.SourceboxCounts()
-}
-
 func (a *API) RequestBackend(method, path, body string) (service.HTTPResult, error) {
 	return a.services.RequestBackend(method, path, body)
 }

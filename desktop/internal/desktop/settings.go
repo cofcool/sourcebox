@@ -1,16 +1,17 @@
 package desktop
 
 import (
+	"fmt"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/example/thesourcebox-desktop/internal/service"
 )
 
 // Settings is the state and native view for the application settings window.
 type Settings struct {
-	services     *service.Services
-	backendURL   string
-	message      string
-	confirmClear bool
+	services   *service.Services
+	backendURL string
+	message    string
 }
 
 func NewSettings(s *service.Services) *Settings {
@@ -31,33 +32,28 @@ func (s *Settings) View(c *ui.Context) {
 			} else {
 				s.message = "Backend URL saved."
 			}
-			s.confirmClear = false
 		}
 		if s.message != "" {
 			ui.Text(c, s.message).FontSize(13)
 		}
 		ui.Divider(c)
-		ui.Text(c, "Local database").FontSize(16).Bold()
-		ui.Text(c, "Remove custom commands and execution history. The backend URL and built-in commands will be kept.").FontSize(13)
-		if !s.confirmClear {
-			if ui.Button(c, "Clear local data").Clicked() {
-				s.confirmClear = true
-				s.message = "Confirm clearing local business data? This cannot be undone."
-			}
-		} else {
-			if ui.PrimaryButton(c, "Confirm clear").Clicked() {
-				if err := s.services.ClearBusinessData(); err != nil {
-					s.message = "Clear failed: " + err.Error()
-				} else {
-					s.message = "Local data cleared."
-				}
-				s.confirmClear = false
-			}
-			if ui.Button(c, "Cancel").Clicked() {
-				s.confirmClear = false
-				s.message = "Clear cancelled."
+		ui.Text(c, "Data sync").FontSize(16).Bold()
+		ui.Text(c, "Synchronize application data with the configured backend API.").FontSize(13)
+		if ui.PrimaryButton(c, "Incremental sync").Clicked() {
+			counts, err := s.services.SyncSourceboxData()
+			if err != nil {
+				s.message = "Incremental sync failed: " + err.Error()
+			} else {
+				s.message = fmt.Sprintf("Incremental sync complete: %d actions, %d photos, %d albums.", counts.Actions, counts.Photos, counts.PhotoAlbums)
 			}
 		}
-		ui.Text(c, "Database settings are stored locally on this device.").FontSize(12)
+		if ui.Button(c, "Full sync").Clicked() {
+			counts, err := s.services.FullSyncSourceboxData()
+			if err != nil {
+				s.message = "Full sync failed: " + err.Error()
+			} else {
+				s.message = fmt.Sprintf("Full sync complete: %d actions, %d photos, %d albums.", counts.Actions, counts.Photos, counts.PhotoAlbums)
+			}
+		}
 	})
 }

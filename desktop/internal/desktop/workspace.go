@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/example/thesourcebox-desktop/internal/app"
 	"github.com/example/thesourcebox-desktop/internal/service"
 	"github.com/example/thesourcebox-desktop/internal/store"
 )
@@ -16,6 +17,9 @@ type Workspace struct {
 	services          *service.Services
 	page              string
 	message           string
+	syncMessage       string
+	lastErrorToast    string
+	windowTitle       string
 	lastRun           string
 	backend           string
 	username          string
@@ -28,11 +32,21 @@ type Workspace struct {
 	timeout           string
 	commands          []store.Command
 	history           []store.History
-	counts            store.SourceboxCounts
 	actions           []store.SourceboxActionSummary
 	notes             []store.SourceboxNote
 	photos            []store.SourceboxPhotoSummary
+	todos             []store.SourceboxActionSummary
 	mainWindow        *mygo.Window
+	todoTitle         string
+	todoRemark        string
+	todoDialogOpen    bool
+	todoDialogID      string
+	todoDialogTitle   string
+	todoDialogRemark  string
+	todoDialogState   string
+	todoDialogStart   string
+	todoDialogEnd     string
+	todoDialogCreated string
 	timerName         string
 	timerWorkInput    string
 	timerBreakInput   string
@@ -88,9 +102,16 @@ func NewWorkspace(services *service.Services) *Workspace {
 
 func (w *Workspace) SetMainWindow(window *mygo.Window) {
 	w.mainWindow = window
+	w.windowTitle = w.pageTitle()
+	window.SetTitle(w.windowTitle)
 }
 
 func (w *Workspace) View(c *ui.Context) {
+	title := w.pageTitle()
+	if w.mainWindow != nil && title != w.windowTitle {
+		w.windowTitle = title
+		w.mainWindow.SetTitle(title)
+	}
 	ui.Row(c).Fill().Children(func() {
 		ui.Sidebar(c, &w.page, func() {
 			ui.SidebarSection(c, "工作空间", nil, func() {
@@ -115,20 +136,8 @@ func (w *Workspace) View(c *ui.Context) {
 
 		ui.Column(c).Fill().Padding(28).Gap(16).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-				ui.Column(c).Grow(1).Gap(4).Children(func() {
-					ui.Text(c, "TheSourceBox").FontSize(24).Bold()
-					ui.Text(c, w.pageTitle()).FontSize(13)
-				})
-				if ui.Button(c, "增量同步").Clicked() {
-					w.sync()
-				}
-				if ui.Button(c, "全量同步").Clicked() {
-					w.fullSync()
-				}
+				ui.Text(c, title).FontSize(24).Bold()
 			})
-			if w.message != "" {
-				ui.Text(c, w.message).FontSize(13)
-			}
 			ui.Scroll(c).Fill().Children(func() {
 				ui.Column(c).FillWidth().Gap(16).Children(func() {
 					switch w.page {
@@ -152,12 +161,72 @@ func (w *Workspace) View(c *ui.Context) {
 			})
 		})
 	})
+	if isErrorMessage(w.message) && w.message != w.lastErrorToast {
+		c.AddToast(ui.Toast{
+			ID:    "workspace-error",
+			Title: "操作失败", Description: w.message, Type: "error",
+		})
+		w.lastErrorToast = w.message
+	} else {
+		w.lastErrorToast = ""
+	}
+	ui.Modal(c, &w.todoDialogOpen, func() {
+		ui.Column(c).Width(560).Padding(24).Gap(14).
+			Background(ui.RGB(255, 255, 255)).Radius(12).Children(func() {
+			ui.Text(c, "编辑待办").FontSize(20).Bold()
+			ui.Column(c).Gap(5).Children(func() {
+				ui.Text(c, "标题").FontSize(13).Bold()
+				ui.TextInput(c, &w.todoDialogTitle).FillWidth()
+			})
+			ui.Column(c).Gap(5).Children(func() {
+				ui.Text(c, "备注").FontSize(13).Bold()
+				ui.TextArea(c, &w.todoDialogRemark).Height(100).FillWidth()
+			})
+			ui.Column(c).Gap(5).Children(func() {
+				ui.Text(c, "任务状态").FontSize(13).Bold()
+				ui.Select(c, &w.todoDialogState, []string{"待办", "进行中", "已完成", "已取消"}).FillWidth()
+			})
+			ui.Column(c).Gap(5).Children(func() {
+				ui.Text(c, "开始时间").FontSize(13).Bold()
+				ui.TextInput(c, &w.todoDialogStart).Placeholder("YYYY-MM-DD HH:MM:SS").FillWidth()
+			})
+			ui.Column(c).Gap(5).Children(func() {
+				ui.Text(c, "结束时间").FontSize(13).Bold()
+				ui.Text(c, displayOptionalTime(w.todoDialogEnd)).FontSize(13)
+			})
+			ui.Column(c).Gap(5).Children(func() {
+				ui.Text(c, "创建时间").FontSize(13).Bold()
+				ui.Text(c, displayOptionalTime(w.todoDialogCreated)).FontSize(13)
+			})
+			ui.Row(c).Gap(10).Children(func() {
+				if ui.PrimaryButton(c, "保存修改").Clicked() {
+					state, ok := todoStateCode(w.todoDialogState)
+					if !ok {
+						w.message = "请选择有效的任务状态。"
+						return
+					}
+					if err := w.services.UpdateTodo(
+						w.todoDialogID, w.todoDialogTitle, w.todoDialogRemark, state, w.todoDialogStart,
+					); err != nil {
+						w.message = "更新待办失败：" + err.Error()
+						return
+					}
+					w.todoDialogOpen = false
+					w.refresh()
+					w.message = "待办已更新；前往设置同步到服务端。"
+				}
+				if ui.Button(c, "取消").Clicked() {
+					w.todoDialogOpen = false
+				}
+			})
+		})
+	})
 }
 
 func (w *Workspace) pageTitle() string {
 	switch w.page {
 	case "today":
-		return "今日 · 概览"
+		return "今日"
 	case "todos":
 		return "待办"
 	case "habits":
@@ -179,14 +248,14 @@ func (w *Workspace) pageTitle() string {
 	case "history":
 		return "执行历史"
 	case "settings":
-		return "连接与本地数据设置"
+		return "设置"
 	default:
 		return "今日 · 概览"
 	}
 }
 
 func (w *Workspace) timerPage(c *ui.Context) {
-	w.panel(c, "番茄钟规则", "可使用已同步的 Android 计时规则，也可以在下方设置桌面计时。", func() {
+	w.panel(c, "番茄钟规则", "可使用 Android 计时规则，也可以在下方设置桌面计时。", func() {
 		for _, action := range w.actions {
 			workMinutes, breakMinutes, ok := parseTimerRule(action.Remark)
 			if action.Type != "timer" || !ok {
@@ -209,9 +278,6 @@ func (w *Workspace) timerPage(c *ui.Context) {
 					}
 				}
 			})
-		}
-		if w.services.BackendURL() == "" {
-			ui.Text(c, "当前离线运行；保存的计时规则和阶段记录仅保存在本机。").FontSize(12)
 		}
 	})
 	w.panel(c, "计时器", "专注结束后自动开始休息；休息期间将显示全屏遮罩。", func() {
@@ -273,20 +339,9 @@ func (w *Workspace) timerPage(c *ui.Context) {
 }
 
 func (w *Workspace) today(c *ui.Context) {
-	ui.Row(c).FillWidth().Gap(12).Children(func() {
-		w.metric(c, "行动记录", w.counts.Actions, "本地同步缓存")
-		w.metric(c, "习惯", w.counts.Habits, "习惯定义")
-		w.metric(c, "照片", w.counts.Photos, fmt.Sprintf("%d 个相册", w.counts.PhotoAlbums))
-	})
 	w.showActions(c, "")
-	w.panel(c, "快速操作", "保持 Android 端的主要入口，同时提供桌面本地工具。", func() {
+	w.panel(c, "快速操作", "保持 Android 端的主要入口，同时提供桌面工具。", func() {
 		ui.Row(c).Gap(10).Children(func() {
-			if ui.PrimaryButton(c, "增量同步行动和照片").Clicked() {
-				w.sync()
-			}
-			if ui.Button(c, "全量同步").Clicked() {
-				w.fullSync()
-			}
 			if ui.Button(c, "打开本地命令").Clicked() {
 				w.page = "commands"
 			}
@@ -295,7 +350,7 @@ func (w *Workspace) today(c *ui.Context) {
 			}
 		})
 	})
-	w.panel(c, "本地命令", "命令和执行历史保存在 SQLite 中。", func() {
+	w.panel(c, "本地命令", "在桌面运行和管理自定义命令。", func() {
 		if len(w.commands) == 0 {
 			ui.Text(c, "暂无可用命令。").FontSize(13)
 		}
@@ -314,52 +369,27 @@ func (w *Workspace) today(c *ui.Context) {
 }
 
 func (w *Workspace) module(c *ui.Context) {
-	var count int
+	if w.page == "todos" {
+		w.todoPage(c)
+		return
+	}
 	var description string
 	switch w.page {
-	case "todos":
-		count = w.counts.Todos
-		description = "待办和其他行动使用 Android 同源的行动字段，并在导出同步时写入 SQLite。"
 	case "habits":
-		count = w.counts.Habits
-		description = "习惯定义、频率、单位、目标值和打卡清单以独立字段保存。"
+		description = "查看习惯记录。"
 	case "tasks":
-		count = w.counts.Tasks
-		description = "行动名称、类型、状态、分类、标签、时间、评分、评论和清单均有对应列。"
+		description = "查看任务记录。"
 	case "notes":
-		count = w.counts.Notes
-		description = "便笺表映射 id、content、date、state 字段。"
+		description = "查看便笺。"
 	case "books":
-		count = w.counts.Books
-		description = "书籍记录属于行动模型，可在同步的行动记录中按 type 区分。"
+		description = "查看书籍记录。"
 	case "photos":
-		count = w.counts.Photos
-		description = "照片、相册和智能相册使用完整字段映射的 SQLite 表保存。"
+		description = "查看照片与相册。"
 	case "server-tools":
-		count = w.counts.ActionTypes
-		description = "连接到 Sourcebox 后端后，同步行动、行动类型、推荐及照片数据。"
+		description = "查看服务端工具。"
 	}
 	ui.Text(c, description).FontSize(14)
-	w.panel(c, "本地数据", "SQLite 缓存", func() {
-		ui.Text(c, fmt.Sprintf("%s：%d", w.pageTitle(), count)).FontSize(20).Bold()
-		ui.Text(c, fmt.Sprintf(
-			"行动 %d  ·  待办 %d  ·  习惯 %d  ·  便笺 %d  ·  照片 %d  ·  相册 %d",
-			w.counts.Actions, w.counts.Todos, w.counts.Habits,
-			w.counts.Notes, w.counts.Photos, w.counts.PhotoAlbums,
-		)).FontSize(13)
-		if w.services.BackendURL() == "" {
-			ui.Text(c, "请先在设置中配置后端根地址。").FontSize(12)
-		}
-		if ui.PrimaryButton(c, "增量同步").Clicked() {
-			w.sync()
-		}
-		if ui.Button(c, "全量同步").Clicked() {
-			w.fullSync()
-		}
-	})
 	switch w.page {
-	case "todos":
-		w.showActions(c, "todo")
 	case "habits":
 		w.showActions(c, "habit")
 	case "tasks":
@@ -369,7 +399,7 @@ func (w *Workspace) module(c *ui.Context) {
 	case "notes":
 		w.panel(c, "便笺列表", "", func() {
 			if len(w.notes) == 0 {
-				ui.Text(c, "本地暂无便笺记录。").FontSize(13)
+				ui.Text(c, "暂无便笺记录。").FontSize(13)
 			}
 			for _, note := range w.notes {
 				ui.Column(c).FillWidth().Gap(4).Padding(8).Children(func() {
@@ -385,7 +415,7 @@ func (w *Workspace) module(c *ui.Context) {
 	case "photos":
 		w.panel(c, "照片列表", "", func() {
 			if len(w.photos) == 0 {
-				ui.Text(c, "本地暂无照片记录。").FontSize(13)
+				ui.Text(c, "暂无照片记录。").FontSize(13)
 			}
 			for _, photo := range w.photos {
 				ui.Row(c).FillWidth().Gap(10).Children(func() {
@@ -396,6 +426,135 @@ func (w *Workspace) module(c *ui.Context) {
 			}
 		})
 	}
+}
+
+func (w *Workspace) todoPage(c *ui.Context) {
+	w.panel(c, "添加待办", "", func() {
+		ui.TextInput(c, &w.todoTitle).Label("标题").FillWidth()
+		ui.TextArea(c, &w.todoRemark).Label("备注").Height(90).FillWidth()
+		if ui.PrimaryButton(c, "保存").Clicked() {
+			if err := w.services.CreateTodo(w.todoTitle, w.todoRemark); err != nil {
+				w.message = "保存待办失败：" + err.Error()
+			} else {
+				w.todoTitle, w.todoRemark = "", ""
+				w.refresh()
+				w.message = "待办已保存；前往设置同步到服务端。"
+			}
+		}
+	})
+	w.panel(c, "待办列表", "", func() {
+		if len(w.todos) == 0 {
+			ui.Text(c, "暂无待办。").FontSize(13)
+			return
+		}
+		for _, todo := range w.todos {
+			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+				mark := "○"
+				if todo.State == "done" {
+					mark = "✓"
+				}
+				if ui.Button(c, mark).Clicked() {
+					nextState := "done"
+					if todo.State == "done" {
+						nextState = "todo"
+					}
+					if err := w.services.SetTodoState(todo.ID, nextState); err != nil {
+						w.message = "更新待办失败：" + err.Error()
+					} else {
+						w.refresh()
+						w.message = "待办状态已更新；前往设置同步到服务端。"
+					}
+				}
+				details := ui.Column(c).Grow(1).Gap(3)
+				details.Children(func() {
+					ui.Text(c, todo.Name).Bold().FillWidth()
+					if todo.Remark != "" {
+						ui.Text(c, todo.Remark).FontSize(12)
+					}
+				})
+				if details.Clicked() {
+					w.openTodoEditor(todo.ID)
+				}
+				start := ui.Text(c, todo.Start).FontSize(12)
+				if start.Clicked() {
+					w.openTodoEditor(todo.ID)
+				}
+			})
+		}
+	})
+}
+
+func (w *Workspace) openTodoEditor(id string) {
+	todo, err := w.services.GetTodo(id)
+	if err != nil {
+		w.message = "读取待办详情失败：" + err.Error()
+		return
+	}
+	w.todoDialogID = todo.ID
+	w.todoDialogTitle = todo.Name
+	w.todoDialogRemark = stringValue(todo.Remark)
+	w.todoDialogState = todoStateLabel(todo.State)
+	w.todoDialogStart = stringValue(todo.Start)
+	w.todoDialogEnd = stringValue(todo.End)
+	w.todoDialogCreated = stringValue(todo.CreateTime)
+	w.todoDialogOpen = true
+}
+
+func todoStateLabel(state string) string {
+	switch state {
+	case "doing":
+		return "进行中"
+	case "done":
+		return "已完成"
+	case "cancel":
+		return "已取消"
+	default:
+		return "待办"
+	}
+}
+
+func todoStateCode(label string) (string, bool) {
+	switch label {
+	case "待办":
+		return "todo", true
+	case "进行中":
+		return "doing", true
+	case "已完成":
+		return "done", true
+	case "已取消":
+		return "cancel", true
+	default:
+		return "", false
+	}
+}
+
+func stringValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func displayOptionalTime(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return "—"
+	}
+	return value
+}
+
+func isErrorMessage(message string) bool {
+	for _, marker := range []string{"失败", "错误", "不能为空", "必须", "无效", "请选择", "尚未就绪", "当前计时"} {
+		if strings.Contains(message, marker) {
+			return true
+		}
+	}
+	if strings.HasPrefix(message, "HTTP ") {
+		var status int
+		if _, err := fmt.Sscanf(message, "HTTP %d", &status); err == nil {
+			return status >= 400
+		}
+	}
+	return false
 }
 
 func (w *Workspace) showActions(c *ui.Context, actionType string) {
@@ -411,7 +570,7 @@ func (w *Workspace) showActions(c *ui.Context, actionType string) {
 	if len(actions) == 0 {
 		return
 	}
-	w.panel(c, "行动记录", "最近同步的 Android 行动", func() {
+	w.panel(c, "行动记录", "Android 行动记录", func() {
 		for _, action := range actions {
 			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).Gap(3).Children(func() {
@@ -497,7 +656,7 @@ func (w *Workspace) historyPage(c *ui.Context) {
 }
 
 func (w *Workspace) settingsPage(c *ui.Context) {
-	w.panel(c, "后端连接", "兼容 Android 的 Basic Auth；用户名和密码只保存在内存中。", func() {
+	w.panel(c, "后端连接", "兼容 Android 的 Basic Auth；用户名和密码只在本次运行期间保留。", func() {
 		ui.TextInput(c, &w.backend).Placeholder("https://api.example.com").Label("后端根地址").FillWidth()
 		ui.TextInput(c, &w.username).Placeholder("可选").Label("用户名").FillWidth()
 		ui.TextInput(c, &w.password).Placeholder("可选").Label("密码").Password().FillWidth()
@@ -520,26 +679,21 @@ func (w *Workspace) settingsPage(c *ui.Context) {
 			}
 		}
 	})
-	w.panel(c, "SQLite 数据表", "已按 Android 数据模型字段建立本地表。", func() {
-		ui.Text(c, fmt.Sprintf(
-			"行动 %d · 评论 %d · 清单 %d · 习惯 %d · 行动类型 %d · 推荐 %d",
-			w.counts.Actions, w.counts.Comments, w.counts.Checklists,
-			w.counts.Habits, w.counts.ActionTypes, w.counts.Recommendations,
-		)).FontSize(13)
-		ui.Text(c, fmt.Sprintf(
-			"便笺 %d · 待办 %d · 命令 %d · 照片 %d · 相册 %d · 智能相册 %d",
-			w.counts.Notes, w.counts.Todos, w.counts.Commands,
-			w.counts.Photos, w.counts.PhotoAlbums, w.counts.SmartAlbums,
-		)).FontSize(13)
-		if ui.PrimaryButton(c, "同步并保存缓存").Clicked() {
-			w.sync()
+	w.panel(c, "数据同步", "通过后端 API 同步应用数据。", func() {
+		if w.syncMessage != "" {
+			ui.Text(c, w.syncMessage).FontSize(13)
 		}
+		ui.Row(c).Gap(10).Children(func() {
+			if ui.PrimaryButton(c, "增量同步").Clicked() {
+				w.sync()
+			}
+			if ui.Button(c, "全量同步").Clicked() {
+				w.fullSync()
+			}
+		})
 	})
-}
-
-func (w *Workspace) metric(c *ui.Context, title string, value int, detail string) {
-	w.panel(c, title, detail, func() {
-		ui.Text(c, fmt.Sprint(value)).FontSize(26).Bold()
+	w.panel(c, "关于", "", func() {
+		ui.Text(c, app.About()).FontSize(12)
 	})
 }
 
@@ -565,14 +719,14 @@ func (w *Workspace) refresh() {
 		w.message = "读取历史失败：" + err.Error()
 		return
 	}
-	counts, err := w.services.SourceboxCounts()
-	if err != nil {
-		w.message = "读取 SQLite 缓存失败：" + err.Error()
-		return
-	}
 	actions, err := w.services.ListSourceboxActions("", 100)
 	if err != nil {
 		w.message = "读取行动数据失败：" + err.Error()
+		return
+	}
+	todos, err := w.services.ListSourceboxActions("todo", 0)
+	if err != nil {
+		w.message = "读取待办失败：" + err.Error()
 		return
 	}
 	notes, err := w.services.ListSourceboxNotes(100)
@@ -585,31 +739,29 @@ func (w *Workspace) refresh() {
 		w.message = "读取照片数据失败：" + err.Error()
 		return
 	}
-	w.commands, w.history, w.counts = commands, history, counts
-	w.actions, w.notes, w.photos = actions, notes, photos
+	w.commands, w.history = commands, history
+	w.actions, w.todos, w.notes, w.photos = actions, todos, notes, photos
 	w.message = ""
 }
 
 func (w *Workspace) sync() {
 	counts, err := w.services.SyncSourceboxData()
 	if err != nil {
-		w.message = "增量同步失败：" + err.Error()
+		w.syncMessage = "增量同步失败：" + err.Error()
 		return
 	}
-	w.counts = counts
 	w.refresh()
-	w.message = fmt.Sprintf("增量同步完成：%d 条行动、%d 张照片、%d 个相册。", counts.Actions, counts.Photos, counts.PhotoAlbums)
+	w.syncMessage = fmt.Sprintf("增量同步完成：%d 条行动、%d 张照片、%d 个相册。", counts.Actions, counts.Photos, counts.PhotoAlbums)
 }
 
 func (w *Workspace) fullSync() {
 	counts, err := w.services.FullSyncSourceboxData()
 	if err != nil {
-		w.message = "全量同步失败：" + err.Error()
+		w.syncMessage = "全量同步失败：" + err.Error()
 		return
 	}
-	w.counts = counts
 	w.refresh()
-	w.message = fmt.Sprintf("全量同步完成：%d 条行动、%d 张照片、%d 个相册。", counts.Actions, counts.Photos, counts.PhotoAlbums)
+	w.syncMessage = fmt.Sprintf("全量同步完成：%d 条行动、%d 张照片、%d 个相册。", counts.Actions, counts.Photos, counts.PhotoAlbums)
 }
 
 func (w *Workspace) runCommand(id string) {
@@ -885,7 +1037,7 @@ func (w *Workspace) openRestOverlay() {
 		w.restOverlay.Close()
 	}
 	w.restOverlay = mygo.NewWindow(mygo.WindowOptions{
-		Title:           "TheSourceBox · 休息时间",
+		Title:           "休息时间",
 		FullScreen:      true,
 		AlwaysOnTop:     true,
 		DisableClose:    true,

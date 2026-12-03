@@ -45,6 +45,12 @@ type Workspace struct {
 	cliToolCancel           context.CancelFunc
 	actions                 []store.SourceboxActionSummary
 	records                 []store.SourceboxActionSummary
+	books                   []store.SourceboxActionSummary
+	bookPageNumber          int
+	bookSearchInput         string
+	bookQuery               string
+	bookCategory            string
+	selectedBook            *store.SourceboxActionSummary
 	notes                   []store.SourceboxNote
 	photos                  []store.SourceboxPhotoSummary
 	todos                   []store.SourceboxActionSummary
@@ -117,6 +123,7 @@ func NewWorkspace(services *service.Services) *Workspace {
 		timerWorkPhase:          true,
 		timerRemaining:          40 * time.Minute,
 		recordPageNumber:        1,
+		bookPageNumber:          1,
 		cliToolIDs:              service.KnownCLIToolIDs(),
 		cliToolArguments:        make(map[string][]service.CLIToolArgument),
 		cliToolArgumentsLoaded:  make(map[string]bool),
@@ -190,7 +197,11 @@ func (w *Workspace) View(c *ui.Context) {
 						w.timerPage(c)
 					case "tasks":
 						w.recordPage(c)
-					case "todos", "habits", "notes", "books", "photos", "server-tools":
+					case "books":
+						w.booksPage(c)
+					case "book-detail":
+						w.bookDetailPage(c)
+					case "todos", "habits", "notes", "photos", "server-tools":
 						w.module(c)
 					case "commands":
 						w.commandsPage(c)
@@ -355,12 +366,17 @@ func (w *Workspace) pageTitle() string {
 		return "习惯"
 	case "tasks":
 		return "任务"
+	case "books":
+		return "书籍记录"
+	case "book-detail":
+		if w.selectedBook != nil {
+			return w.selectedBook.Name
+		}
+		return "书籍详情"
 	case "timer":
 		return "番茄钟"
 	case "notes":
 		return "便笺"
-	case "books":
-		return "书籍"
 	case "photos":
 		return "照片与相册"
 	case "server-tools":
@@ -490,6 +506,175 @@ func (w *Workspace) today(c *ui.Context) {
 	})
 }
 
+func (w *Workspace) booksPage(c *ui.Context) {
+	const pageSize = 15
+	filtered := filterBookRecords(w.books, w.bookQuery, w.bookCategory)
+	pageCount := (len(filtered) + pageSize - 1) / pageSize
+	if pageCount == 0 {
+		pageCount = 1
+	}
+	if w.bookPageNumber > pageCount {
+		w.bookPageNumber = pageCount
+	}
+	start := (w.bookPageNumber - 1) * pageSize
+	end := min(start+pageSize, len(filtered))
+	pageBooks := filtered[start:end]
+
+	w.panel(c, "搜索与分类", "", func() {
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.TextInput(c, &w.bookSearchInput).Placeholder("输入书名").FillWidth()
+			if ui.PrimaryButton(c, "搜索").Clicked() {
+				w.bookQuery = strings.TrimSpace(w.bookSearchInput)
+				w.bookPageNumber = 1
+			}
+			if ui.Button(c, "清除").Clicked() {
+				w.bookSearchInput = ""
+				w.bookQuery = ""
+				w.bookPageNumber = 1
+			}
+			if ui.Button(c, "刷新").Clicked() {
+				w.refresh()
+			}
+		})
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "类别").FontSize(12)
+			for _, option := range []struct {
+				value string
+				label string
+			}{
+				{value: "", label: "全部"},
+				{value: "ebook", label: "电子书"},
+				{value: "comic", label: "漫画"},
+			} {
+				option := option
+				if option.value == w.bookCategory {
+					if ui.PrimaryButton(c, option.label).Clicked() {
+						w.bookCategory = option.value
+						w.bookPageNumber = 1
+					}
+				} else if ui.Button(c, option.label).Clicked() {
+					w.bookCategory = option.value
+					w.bookPageNumber = 1
+				}
+			}
+		})
+	})
+
+	w.panel(c, "书籍记录", "", func() {
+		if len(w.books) == 0 {
+			ui.Text(c, "还没有书籍记录。").FontSize(13)
+			return
+		}
+		if len(filtered) == 0 {
+			ui.Text(c, "没有匹配的书籍。").FontSize(13)
+			return
+		}
+		for _, record := range pageBooks {
+			book := record
+			ui.Column(c).FillWidth().Padding(14).Gap(6).
+				Border(1, ui.RGB(220, 224, 232)).Radius(10).Children(func() {
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, book.Name).Bold().Grow(1)
+					ui.Text(c, bookCategoryLabel(book.Category)).FontSize(12)
+				})
+				for _, detail := range strings.Split(book.Remark, ";") {
+					if detail = strings.TrimSpace(detail); detail != "" {
+						ui.Text(c, detail).FontSize(12)
+					}
+				}
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+					if book.Labels != "" {
+						ui.Text(c, "type: "+book.Labels).FontSize(11).Grow(1)
+					} else {
+						ui.Text(c, "").Grow(1)
+					}
+					if book.Device != "" {
+						ui.Text(c, "device: "+book.Device).FontSize(11)
+					}
+					if ui.Button(c, "查看详情").Clicked() {
+						w.selectedBook = &book
+						w.page = "book-detail"
+					}
+				})
+			})
+		}
+	})
+
+	w.panel(c, "分页", "", func() {
+		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+			if ui.Button(c, "上一页").Clicked() && w.bookPageNumber > 1 {
+				w.bookPageNumber--
+			}
+			ui.Text(c, fmt.Sprintf("第 %d 页 · %d 条", w.bookPageNumber, len(pageBooks))).Grow(1)
+			if ui.Button(c, "下一页").Clicked() && w.bookPageNumber < pageCount {
+				w.bookPageNumber++
+			}
+		})
+	})
+}
+
+func (w *Workspace) bookDetailPage(c *ui.Context) {
+	if w.selectedBook == nil {
+		w.panel(c, "书籍详情", "", func() {
+			ui.Text(c, "未选择书籍记录。").FontSize(13)
+			if ui.Button(c, "返回书籍").Clicked() {
+				w.page = "books"
+			}
+		})
+		return
+	}
+	book := *w.selectedBook
+	w.panel(c, "书籍详情", "", func() {
+		if ui.Button(c, "返回书籍").Clicked() {
+			w.page = "books"
+		}
+		ui.Text(c, book.Name).FontSize(22).Bold()
+		ui.Text(c, bookCategoryLabel(book.Category)).FontSize(14)
+		for _, detail := range strings.Split(book.Remark, ";") {
+			if detail = strings.TrimSpace(detail); detail != "" {
+				ui.Text(c, detail).FontSize(14)
+			}
+		}
+		if book.Device != "" {
+			ui.Text(c, "设备："+book.Device).FontSize(13)
+		}
+		if book.Labels != "" {
+			ui.Text(c, "标签："+book.Labels).FontSize(13)
+		}
+		if book.Start != "" {
+			ui.Text(c, "开始："+book.Start).FontSize(13)
+		}
+		if book.End != "" {
+			ui.Text(c, "结束："+book.End).FontSize(13)
+		}
+		if book.CreateTime != "" {
+			ui.Text(c, "创建时间："+book.CreateTime).FontSize(13)
+		}
+	})
+}
+
+func filterBookRecords(books []store.SourceboxActionSummary, query, category string) []store.SourceboxActionSummary {
+	query = strings.ToLower(strings.TrimSpace(query))
+	filtered := make([]store.SourceboxActionSummary, 0, len(books))
+	for _, book := range books {
+		if book.Type != "book" || (category != "" && book.Category != category) {
+			continue
+		}
+		if query != "" && !strings.Contains(strings.ToLower(book.Name), query) {
+			continue
+		}
+		filtered = append(filtered, book)
+	}
+	return filtered
+}
+
+func bookCategoryLabel(category string) string {
+	if category == "comic" {
+		return "漫画"
+	}
+	return "电子书"
+}
+
 func (w *Workspace) module(c *ui.Context) {
 	if w.page == "todos" {
 		w.todoPage(c)
@@ -501,8 +686,6 @@ func (w *Workspace) module(c *ui.Context) {
 		description = "查看习惯记录。"
 	case "notes":
 		description = "查看便笺。"
-	case "books":
-		description = "查看书籍记录。"
 	case "photos":
 		description = "查看照片与相册。"
 	case "server-tools":
@@ -512,8 +695,6 @@ func (w *Workspace) module(c *ui.Context) {
 	switch w.page {
 	case "habits":
 		w.showActions(c, "habit")
-	case "books":
-		w.showActions(c, "book")
 	case "notes":
 		w.panel(c, "便笺列表", "", func() {
 			if len(w.notes) == 0 {
@@ -1385,6 +1566,11 @@ func (w *Workspace) refresh() {
 		w.message = "读取行动数据失败：" + err.Error()
 		return
 	}
+	books, err := w.services.ListSourceboxActions("book", 0)
+	if err != nil {
+		w.message = "读取书籍记录失败：" + err.Error()
+		return
+	}
 	records, err := w.services.ListRecords()
 	if err != nil {
 		w.message = "读取任务记录失败：" + err.Error()
@@ -1406,7 +1592,7 @@ func (w *Workspace) refresh() {
 		return
 	}
 	w.commands, w.history = commands, history
-	w.actions, w.records, w.todos, w.notes, w.photos = actions, records, todos, notes, photos
+	w.actions, w.records, w.books, w.todos, w.notes, w.photos = actions, records, books, todos, notes, photos
 	w.message = ""
 }
 

@@ -208,16 +208,18 @@ type SourceboxCounts struct {
 }
 
 type SourceboxActionSummary struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Type     string `json:"type"`
-	State    string `json:"state"`
-	Category string `json:"category"`
-	Labels   string `json:"labels"`
-	Remark   string `json:"remark"`
-	Start    string `json:"start"`
-	End      string `json:"end"`
-	Duration int    `json:"duration"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Type       string `json:"type"`
+	State      string `json:"state"`
+	Category   string `json:"category"`
+	Labels     string `json:"labels"`
+	Remark     string `json:"remark"`
+	Start      string `json:"start"`
+	End        string `json:"end"`
+	Duration   int    `json:"duration"`
+	Device     string `json:"device"`
+	CreateTime string `json:"createTime"`
 }
 
 type SourceboxPhotoSummary struct {

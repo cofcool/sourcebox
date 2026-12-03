@@ -305,7 +305,8 @@ content=excluded.content,create_time=excluded.create_time`,
 
 func (s *Store) effectiveSourceboxActionSummaries() ([]SourceboxActionSummary, error) {
 	rows, err := s.db.Query(`SELECT id,name,type,state,COALESCE(category,''),COALESCE(labels,''),COALESCE(remark,''),
-COALESCE(start_at,''),COALESCE(end_at,''),COALESCE(duration,0),COALESCE(start_at,create_time,'')
+COALESCE(start_at,''),COALESCE(end_at,''),COALESCE(duration,0),COALESCE(device,''),COALESCE(create_time,''),
+COALESCE(start_at,create_time,'')
 FROM sourcebox_actions`)
 	if err != nil {
 		return nil, err
@@ -316,7 +317,8 @@ FROM sourcebox_actions`)
 		var action SourceboxActionSummary
 		var sortKey string
 		if err := rows.Scan(&action.ID, &action.Name, &action.Type, &action.State, &action.Category,
-			&action.Labels, &action.Remark, &action.Start, &action.End, &action.Duration, &sortKey); err != nil {
+			&action.Labels, &action.Remark, &action.Start, &action.End, &action.Duration,
+			&action.Device, &action.CreateTime, &sortKey); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -352,7 +354,8 @@ FROM sourcebox_actions`)
 				Category: derefString(action.Category), Labels: derefString(action.Labels),
 				Remark: derefString(action.Remark),
 				Start:  derefString(action.Start), End: derefString(action.End),
-				Duration: derefInt(action.Duration),
+				Duration: derefInt(action.Duration), Device: derefString(action.Device),
+				CreateTime: derefString(action.CreateTime),
 			}
 			sortKeys[action.ID] = derefString(action.Start)
 			if sortKeys[action.ID] == "" {

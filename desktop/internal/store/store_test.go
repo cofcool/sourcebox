@@ -33,12 +33,13 @@ func TestSourceboxSnapshotMapsAndroidFieldsToSQLite(t *testing.T) {
 	defer s.Close()
 
 	date, category, target := "2026-11-24", "health", 7
+	device, created := "reader", "2026-11-20 09:00:00"
 	snapshot := SourceboxSnapshot{
 		Actions: []SourceboxExport{{
 			Record: SourceboxAction{
 				ID: "action-1", Name: "Walk", Type: "habit", State: "doing",
 				Category: &category, Comments: []string{"daily"}, Rating: &target,
-				Start: &date, Duration: &target,
+				Start: &date, Duration: &target, Device: &device, CreateTime: &created,
 			},
 			Comments: []SourceboxActionComment{{ID: "comment-1", ActionID: "action-1", Content: "good"}},
 			Checklists: []SourceboxChecklist{{ID: "check-1", ActionID: "action-1", Content: "steps",
@@ -85,6 +86,10 @@ func TestSourceboxSnapshotMapsAndroidFieldsToSQLite(t *testing.T) {
 	}
 	if name != "/photos/photo.jpg" || duration != 42 {
 		t.Fatalf("photo fields were not mapped: %q %d", name, duration)
+	}
+	actions, err := s.ListSourceboxActions("", 0)
+	if err != nil || len(actions) != 1 || actions[0].Device != device || actions[0].CreateTime != created {
+		t.Fatalf("action summary details = %+v, error = %v", actions, err)
 	}
 }
 

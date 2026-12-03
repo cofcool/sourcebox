@@ -1,5 +1,6 @@
 package net.cofcool.sourcebox;
 
+import java.util.Comparator;
 import net.cofcool.sourcebox.Tool.Arg;
 import net.cofcool.sourcebox.Tool.Args;
 import net.cofcool.sourcebox.Tool.RunnerType;
@@ -9,6 +10,7 @@ import net.cofcool.sourcebox.logging.LoggerFactory;
 import net.cofcool.sourcebox.runner.CLIRunner;
 import net.cofcool.sourcebox.runner.GUIRunner;
 import net.cofcool.sourcebox.runner.WebRunner;
+import net.cofcool.sourcebox.util.JsonUtil;
 import net.cofcool.sourcebox.util.Utils;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.FilenameUtils;
@@ -70,6 +72,7 @@ public class App {
                     .arg(new Arg("archive", null, "archive config", false, "true"))
                     .arg(new Arg("help", null, "", false, null))
                     .arg(new Arg("tool", null, "", false, "converts"))
+                    .arg(new Arg("jsonArgs", null, "print a CLI tool's argument configuration as JSON", false, "converts"))
                     .arg(new Arg("defaultConfig", null, "", false, ""))
                     .arg(new Arg("mode", RunnerType.CLI.name(), "interface type", false, null))
                     .arg(new Arg("completion", null, "generate completion script: bash|zsh|all", false, "bash"))
@@ -107,6 +110,16 @@ public class App {
                 logger.info("Generate default config file {0}", cfg);
                 return;
             }
+        }
+
+        var jsonArgs = pArgs.readArg("jsonArgs");
+        if (jsonArgs.isPresent()) {
+            var tool = supportTools(RunnerType.CLI).stream()
+                .filter(t -> t.name().name().equals(jsonArgs.val()))
+                .findAny()
+                .orElseThrow(() -> new IllegalArgumentException("Unknown tool: " + jsonArgs.val()));
+           System.out.println(JsonUtil.toJson(tool.config().values().stream().sorted(Comparator.comparing(Arg::key)).toList()));
+            return;
         }
 
         logger.debug("Args: {0}", pArgs);

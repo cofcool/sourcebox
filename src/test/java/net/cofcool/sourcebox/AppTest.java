@@ -1,5 +1,6 @@
 package net.cofcool.sourcebox;
 
+import java.io.File;
 import net.cofcool.sourcebox.Tool.RunnerType;
 import net.cofcool.sourcebox.logging.Logger;
 import net.cofcool.sourcebox.logging.LoggerFactory;
@@ -7,8 +8,6 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-
-import java.io.File;
 
 class AppTest {
 
@@ -53,6 +52,11 @@ class AppTest {
     void runWithCompletion() throws Exception {
         App.main(new String[]{"--completion=zsh", "--completionOut=" + file.getAbsolutePath()});
         Assertions.assertTrue(new File(file, "_sourcebox").exists());
+    }
+
+    @Test
+    void runWithJsonArgs() throws Exception {
+        App.main(new String[]{"--jsonArgs=" + ToolName.converts.name()});
     }
 
     @Test

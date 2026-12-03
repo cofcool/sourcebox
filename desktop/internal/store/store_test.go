@@ -88,6 +88,74 @@ func TestSourceboxSnapshotMapsAndroidFieldsToSQLite(t *testing.T) {
 	}
 }
 
+func TestPendingRecordDetailsAreReadAndCompleted(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.SaveSourceboxAction(SourceboxAction{
+		ID: "record-1", Name: "Task", Type: "record", State: "todo",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	comment := SourceboxActionComment{
+		ID: "comment-1", ActionID: "record-1", Content: "Progress",
+		CreateTime: stringPointer("2026-12-01 10:00:00"),
+	}
+	checklist := SourceboxChecklist{
+		ID: "check-1", ActionID: "record-1", Content: "Review",
+		First: 0, Last: 3, Current: 1,
+	}
+	if err := s.EnqueueSourceboxActionCommentSave(comment); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnqueueSourceboxChecklistSave(checklist); err != nil {
+		t.Fatal(err)
+	}
+	changes, err := s.SourceboxPendingChanges()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes) != 2 || changes[0].Comment == nil || changes[1].Checklist == nil {
+		t.Fatalf("pending record details = %+v", changes)
+	}
+	comments, err := s.ListSourceboxActionComments("record-1")
+	if err != nil || len(comments) != 1 || comments[0].Content != "Progress" {
+		t.Fatalf("comments = %+v, error = %v", comments, err)
+	}
+	checklists, err := s.ListSourceboxChecklists("record-1")
+	if err != nil || len(checklists) != 1 || checklists[0].Content != "Review" {
+		t.Fatalf("checklists = %+v, error = %v", checklists, err)
+	}
+	for _, change := range changes {
+		if err := s.CompleteSourceboxChange(change); err != nil {
+			t.Fatal(err)
+		}
+	}
+	changes, err = s.SourceboxPendingChanges()
+	if err != nil || len(changes) != 0 {
+		t.Fatalf("completed changes = %+v, error = %v", changes, err)
+	}
+
+	if err := s.EnqueueSourceboxChecklistDelete("check-1"); err != nil {
+		t.Fatal(err)
+	}
+	checklists, err = s.ListSourceboxChecklists("record-1")
+	if err != nil || len(checklists) != 0 {
+		t.Fatalf("locally deleted checklists = %+v, error = %v", checklists, err)
+	}
+	changes, err = s.SourceboxPendingChanges()
+	if err != nil || len(changes) != 1 || changes[0].Entity != "action-checklist" ||
+		changes[0].Operation != "delete" {
+		t.Fatalf("pending checklist delete = %+v, error = %v", changes, err)
+	}
+	if err := s.CompleteSourceboxChange(changes[0]); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSourceboxSchemaIncludesAndroidModelFields(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "data"))
 	if err != nil {

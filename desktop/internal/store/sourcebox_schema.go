@@ -214,6 +214,25 @@ CREATE TABLE IF NOT EXISTS sourcebox_pending_actions (
   create_time TEXT,
   update_time TEXT
 );
+CREATE TABLE IF NOT EXISTS sourcebox_pending_action_comments (
+  pending_id INTEGER PRIMARY KEY NOT NULL,
+  id TEXT NOT NULL,
+  action_id TEXT NOT NULL,
+  content TEXT NOT NULL,
+  create_time TEXT,
+  update_time TEXT
+);
+CREATE TABLE IF NOT EXISTS sourcebox_pending_checklists (
+  pending_id INTEGER PRIMARY KEY NOT NULL,
+  id TEXT NOT NULL,
+  action_id TEXT NOT NULL,
+  content TEXT NOT NULL,
+  first_value INTEGER NOT NULL,
+  last_value INTEGER NOT NULL,
+  current_value INTEGER NOT NULL,
+  create_time TEXT,
+  update_time TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_sourcebox_actions_type_state_start
   ON sourcebox_actions(type, state, start_at);
 CREATE INDEX IF NOT EXISTS idx_sourcebox_todos_state_start

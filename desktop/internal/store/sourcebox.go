@@ -213,6 +213,7 @@ type SourceboxActionSummary struct {
 	Type     string `json:"type"`
 	State    string `json:"state"`
 	Category string `json:"category"`
+	Labels   string `json:"labels"`
 	Remark   string `json:"remark"`
 	Start    string `json:"start"`
 	End      string `json:"end"`
@@ -469,6 +470,43 @@ ON CONFLICT(id) DO UPDATE SET
 		checklist.ID, checklist.ActionID, checklist.Content, checklist.First, checklist.Last,
 		checklist.Current, checklist.CreateTime, checklist.UpdateTime)
 	return err
+}
+
+func (s *Store) ListSourceboxActionComments(actionID string) ([]SourceboxActionComment, error) {
+	rows, err := s.db.Query(`SELECT id,action_id,content,create_time
+FROM sourcebox_action_comments WHERE action_id=? ORDER BY create_time,id`, actionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	comments := make([]SourceboxActionComment, 0)
+	for rows.Next() {
+		var comment SourceboxActionComment
+		if err := rows.Scan(&comment.ID, &comment.ActionID, &comment.Content, &comment.CreateTime); err != nil {
+			return nil, err
+		}
+		comments = append(comments, comment)
+	}
+	return comments, rows.Err()
+}
+
+func (s *Store) ListSourceboxChecklists(actionID string) ([]SourceboxChecklist, error) {
+	rows, err := s.db.Query(`SELECT id,action_id,content,first_value,last_value,current_value,create_time,update_time
+FROM sourcebox_checklists WHERE action_id=? ORDER BY first_value,create_time,id`, actionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	checklists := make([]SourceboxChecklist, 0)
+	for rows.Next() {
+		var checklist SourceboxChecklist
+		if err := rows.Scan(&checklist.ID, &checklist.ActionID, &checklist.Content, &checklist.First,
+			&checklist.Last, &checklist.Current, &checklist.CreateTime, &checklist.UpdateTime); err != nil {
+			return nil, err
+		}
+		checklists = append(checklists, checklist)
+	}
+	return checklists, rows.Err()
 }
 
 func (s *Store) SourceboxCounts() (SourceboxCounts, error) {

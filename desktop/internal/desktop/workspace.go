@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -14,57 +15,80 @@ import (
 )
 
 type Workspace struct {
-	services          *service.Services
-	page              string
-	message           string
-	syncMessage       string
-	lastErrorToast    string
-	windowTitle       string
-	lastRun           string
-	backend           string
-	username          string
-	password          string
-	testPath          string
-	name              string
-	executable        string
-	argsJSON          string
-	workingDir        string
-	timeout           string
-	commands          []store.Command
-	history           []store.History
-	actions           []store.SourceboxActionSummary
-	notes             []store.SourceboxNote
-	photos            []store.SourceboxPhotoSummary
-	todos             []store.SourceboxActionSummary
-	mainWindow        *mygo.Window
-	todoTitle         string
-	todoRemark        string
-	todoDialogOpen    bool
-	todoDialogID      string
-	todoDialogTitle   string
-	todoDialogRemark  string
-	todoDialogState   string
-	todoDialogStart   string
-	todoDialogEnd     string
-	todoDialogCreated string
-	timerName         string
-	timerWorkInput    string
-	timerBreakInput   string
-	timerWorkMinutes  int
-	timerBreakMinutes int
-	timerRuleID       string
-	timerRunning      bool
-	timerPaused       bool
-	timerWorkPhase    bool
-	timerRemaining    time.Duration
-	timerDeadline     time.Time
-	timerPhaseStarted time.Time
-	timerElapsed      time.Duration
-	timerStop         chan struct{}
-	timerGeneration   uint64
-	timerCycles       int
-	timerSaving       bool
-	restOverlay       *mygo.Window
+	services               *service.Services
+	page                   string
+	message                string
+	syncMessage            string
+	lastErrorToast         string
+	windowTitle            string
+	lastRun                string
+	backend                string
+	username               string
+	password               string
+	testPath               string
+	name                   string
+	executable             string
+	argsJSON               string
+	workingDir             string
+	timeout                string
+	commands               []store.Command
+	history                []store.History
+	actions                []store.SourceboxActionSummary
+	records                []store.SourceboxActionSummary
+	notes                  []store.SourceboxNote
+	photos                 []store.SourceboxPhotoSummary
+	todos                  []store.SourceboxActionSummary
+	mainWindow             *mygo.Window
+	todoTitle              string
+	todoRemark             string
+	todoDialogOpen         bool
+	todoDialogID           string
+	todoDialogTitle        string
+	todoDialogRemark       string
+	todoDialogState        string
+	todoDialogStart        string
+	todoDialogEnd          string
+	todoDialogCreated      string
+	recordQuery            string
+	recordStateFilter      string
+	recordCategoryFilter   string
+	recordFilterKey        string
+	recordPageNumber       int
+	recordDialogOpen       bool
+	recordDialogAction     store.SourceboxAction
+	recordDialogName       string
+	recordDialogRemark     string
+	recordDialogCategory   string
+	recordDialogLabels     string
+	recordDialogRefs       string
+	recordDialogStart      string
+	recordDialogEnd        string
+	recordDialogDuration   string
+	recordDialogState      string
+	recordDialogComments   []store.SourceboxActionComment
+	recordDialogChecklists []*store.SourceboxChecklist
+	recordCommentInput     string
+	recordCommentTab       int
+	recordChecklistName    string
+	recordChecklistLast    string
+	timerName              string
+	timerWorkInput         string
+	timerBreakInput        string
+	timerWorkMinutes       int
+	timerBreakMinutes      int
+	timerRuleID            string
+	timerRunning           bool
+	timerPaused            bool
+	timerWorkPhase         bool
+	timerRemaining         time.Duration
+	timerDeadline          time.Time
+	timerPhaseStarted      time.Time
+	timerElapsed           time.Duration
+	timerStop              chan struct{}
+	timerGeneration        uint64
+	timerCycles            int
+	timerSaving            bool
+	restOverlay            *mygo.Window
 }
 
 func NewWorkspace(services *service.Services) *Workspace {
@@ -82,6 +106,7 @@ func NewWorkspace(services *service.Services) *Workspace {
 		timerBreakMinutes: 5,
 		timerWorkPhase:    true,
 		timerRemaining:    40 * time.Minute,
+		recordPageNumber:  1,
 	}
 	w.refresh()
 	w.loadTimerPreferences()
@@ -145,7 +170,9 @@ func (w *Workspace) View(c *ui.Context) {
 						w.today(c)
 					case "timer":
 						w.timerPage(c)
-					case "todos", "habits", "tasks", "notes", "books", "photos", "server-tools":
+					case "tasks":
+						w.recordPage(c)
+					case "todos", "habits", "notes", "books", "photos", "server-tools":
 						w.module(c)
 					case "commands":
 						w.commandsPage(c)
@@ -218,6 +245,67 @@ func (w *Workspace) View(c *ui.Context) {
 				if ui.Button(c, "取消").Clicked() {
 					w.todoDialogOpen = false
 				}
+			})
+		})
+	})
+	ui.Modal(c, &w.recordDialogOpen, func() {
+		ui.Column(c).Width(720).Background(ui.RGB(255, 255, 255)).Radius(12).Children(func() {
+			ui.Scroll(c).Height(680).Children(func() {
+				ui.Column(c).FillWidth().Padding(24).Gap(12).Children(func() {
+					title := "编辑任务"
+					if w.recordDialogAction.ID == "" {
+						title = "添加任务"
+					}
+					ui.Text(c, title).FontSize(20).Bold()
+					ui.Column(c).Gap(5).Children(func() {
+						ui.Text(c, "任务名称").FontSize(13).Bold()
+						ui.TextInput(c, &w.recordDialogName).FillWidth()
+					})
+					ui.Column(c).Gap(5).Children(func() {
+						ui.Text(c, "备注信息").FontSize(13).Bold()
+						ui.TextArea(c, &w.recordDialogRemark).Height(90).FillWidth()
+					})
+					ui.Column(c).Gap(5).Children(func() {
+						ui.Text(c, "标签（逗号分隔）").FontSize(13).Bold()
+						ui.TextInput(c, &w.recordDialogLabels).FillWidth()
+					})
+					ui.Column(c).Gap(5).Children(func() {
+						ui.Text(c, "分类").FontSize(13).Bold()
+						ui.TextInput(c, &w.recordDialogCategory).FillWidth()
+					})
+					ui.Column(c).Gap(5).Children(func() {
+						ui.Text(c, "关联行动引用").FontSize(13).Bold()
+						ui.TextInput(c, &w.recordDialogRefs).
+							Placeholder("action:<ID>，多个引用以分号分隔").FillWidth()
+					})
+					ui.Column(c).Gap(5).Children(func() {
+						ui.Text(c, "任务状态").FontSize(13).Bold()
+						ui.Select(c, &w.recordDialogState, []string{"待办", "进行中", "已完成", "已取消"}).FillWidth()
+					})
+					ui.Column(c).Gap(5).Children(func() {
+						ui.Text(c, "开始时间").FontSize(13).Bold()
+						ui.TextInput(c, &w.recordDialogStart).Placeholder("YYYY-MM-DD HH:MM:SS").FillWidth()
+					})
+					ui.Column(c).Gap(5).Children(func() {
+						ui.Text(c, "结束时间").FontSize(13).Bold()
+						ui.TextInput(c, &w.recordDialogEnd).Placeholder("可留空").FillWidth()
+					})
+					ui.Column(c).Gap(5).Children(func() {
+						ui.Text(c, "持续时长（小时）").FontSize(13).Bold()
+						ui.TextInput(c, &w.recordDialogDuration).Placeholder("例如 1.5").FillWidth()
+					})
+					ui.Row(c).Gap(10).Children(func() {
+						if ui.PrimaryButton(c, "保存信息").Clicked() {
+							w.saveRecord()
+						}
+						if ui.Button(c, "取消").Clicked() {
+							w.recordDialogOpen = false
+						}
+					})
+					if w.recordDialogAction.ID != "" {
+						w.recordDetails(c)
+					}
+				})
 			})
 		})
 	})
@@ -377,8 +465,6 @@ func (w *Workspace) module(c *ui.Context) {
 	switch w.page {
 	case "habits":
 		description = "查看习惯记录。"
-	case "tasks":
-		description = "查看任务记录。"
 	case "notes":
 		description = "查看便笺。"
 	case "books":
@@ -392,8 +478,6 @@ func (w *Workspace) module(c *ui.Context) {
 	switch w.page {
 	case "habits":
 		w.showActions(c, "habit")
-	case "tasks":
-		w.showActions(c, "record")
 	case "books":
 		w.showActions(c, "book")
 	case "notes":
@@ -484,6 +568,322 @@ func (w *Workspace) todoPage(c *ui.Context) {
 	})
 }
 
+func (w *Workspace) recordPage(c *ui.Context) {
+	if w.recordStateFilter == "" {
+		w.recordStateFilter = "全部"
+	}
+	if w.recordCategoryFilter == "" {
+		w.recordCategoryFilter = "全部"
+	}
+	categories := map[string]struct{}{}
+	for _, record := range w.records {
+		if category := strings.TrimSpace(record.Category); category != "" {
+			categories[category] = struct{}{}
+		}
+	}
+	categoryOptions := []string{"全部"}
+	for category := range categories {
+		categoryOptions = append(categoryOptions, category)
+	}
+	sort.Strings(categoryOptions[1:])
+
+	filterKey := strings.ToLower(strings.TrimSpace(w.recordQuery)) + "\x00" +
+		w.recordStateFilter + "\x00" + w.recordCategoryFilter
+	if filterKey != w.recordFilterKey {
+		w.recordFilterKey = filterKey
+		w.recordPageNumber = 1
+	}
+
+	ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.TextInput(c, &w.recordQuery).Placeholder("搜索名称、备注或标签（#标签）").FillWidth()
+		ui.Select(c, &w.recordStateFilter, []string{"全部", "待办", "进行中", "已完成", "已取消"}).Width(150)
+		ui.Select(c, &w.recordCategoryFilter, categoryOptions).Width(180)
+		if ui.PrimaryButton(c, "添加任务").Clicked() {
+			w.openNewRecordEditor()
+		}
+	})
+	ui.Column(c).FillWidth().Padding(16).Gap(10).
+		Border(1, ui.RGB(210, 215, 225)).Radius(10).Children(func() {
+		ui.Text(c, "任务记录").FontSize(16).Bold()
+		filtered := make([]store.SourceboxActionSummary, 0)
+		query := strings.ToLower(strings.TrimSpace(w.recordQuery))
+		for _, record := range w.records {
+			if w.recordStateFilter != "全部" {
+				state, ok := recordStateCode(w.recordStateFilter)
+				if !ok || record.State != state {
+					continue
+				}
+			}
+			if w.recordCategoryFilter != "全部" && record.Category != w.recordCategoryFilter {
+				continue
+			}
+			if query != "" {
+				if strings.HasPrefix(query, "#") {
+					if !strings.Contains(strings.ToLower(record.Labels), strings.TrimPrefix(query, "#")) {
+						continue
+					}
+				} else if !strings.Contains(strings.ToLower(record.Name+"\n"+record.Remark+"\n"+
+					record.Category+"\n"+record.Labels), query) {
+					continue
+				}
+			}
+			filtered = append(filtered, record)
+		}
+
+		const pageSize = 15
+		pageCount := max(1, (len(filtered)+pageSize-1)/pageSize)
+		if w.recordPageNumber > pageCount {
+			w.recordPageNumber = pageCount
+		}
+		if w.recordPageNumber < 1 {
+			w.recordPageNumber = 1
+		}
+		start := (w.recordPageNumber - 1) * pageSize
+		end := min(start+pageSize, len(filtered))
+		if start == end {
+			ui.Text(c, "没有匹配的任务记录。").FontSize(13)
+		}
+		for _, record := range filtered[start:end] {
+			card := ui.Column(c).FillWidth().Padding(12).Gap(6).
+				Border(1, ui.RGB(225, 228, 235)).Radius(8)
+			card.Children(func() {
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, record.Name).Bold().Grow(1)
+					ui.Text(c, recordStateLabel(record.State)).FontSize(12)
+					if ui.Button(c, "详情").Clicked() {
+						w.openRecordEditor(record.ID)
+					}
+				})
+				if record.Remark != "" {
+					ui.Text(c, record.Remark).FontSize(12)
+				}
+				ui.Row(c).FillWidth().Gap(12).Children(func() {
+					if record.Category != "" {
+						ui.Text(c, record.Category).FontSize(11)
+					}
+					if record.Labels != "" {
+						ui.Text(c, formatRecordLabels(record.Labels)).FontSize(11)
+					}
+					ui.Text(c, displayOptionalTime(record.Start)).FontSize(11)
+				})
+			})
+			if card.Clicked() {
+				w.openRecordEditor(record.ID)
+			}
+		}
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			if ui.Button(c, "上一页").Clicked() && w.recordPageNumber > 1 {
+				w.recordPageNumber--
+			}
+			ui.Text(c, fmt.Sprintf("第 %d / %d 页 · %d 条", w.recordPageNumber, pageCount, len(filtered)))
+			if ui.Button(c, "下一页").Clicked() && w.recordPageNumber < pageCount {
+				w.recordPageNumber++
+			}
+		})
+	})
+}
+
+func (w *Workspace) openNewRecordEditor() {
+	now := time.Now().Format("2006-01-02 15:04:05")
+	w.recordDialogAction = store.SourceboxAction{
+		Type: "record", State: "todo", Start: &now, CreateTime: &now,
+	}
+	w.recordDialogName = ""
+	w.recordDialogRemark = ""
+	w.recordDialogCategory = ""
+	w.recordDialogLabels = ""
+	w.recordDialogRefs = ""
+	w.recordDialogStart = now
+	w.recordDialogEnd = ""
+	w.recordDialogDuration = ""
+	w.recordDialogState = "待办"
+	w.recordDialogComments = nil
+	w.recordDialogChecklists = nil
+	w.recordChecklistName = ""
+	w.recordChecklistLast = ""
+	w.recordCommentInput = ""
+	w.recordCommentTab = 0
+	w.recordDialogOpen = true
+}
+
+func (w *Workspace) openRecordEditor(id string) {
+	action, err := w.services.GetRecord(id)
+	if err != nil {
+		w.message = "读取任务详情失败：" + err.Error()
+		return
+	}
+	w.recordDialogAction = action
+	w.recordDialogName = action.Name
+	w.recordDialogRemark = stringValue(action.Remark)
+	w.recordDialogCategory = stringValue(action.Category)
+	w.recordDialogLabels = stringValue(action.Labels)
+	w.recordDialogRefs = stringValue(action.Refs)
+	w.recordDialogStart = stringValue(action.Start)
+	w.recordDialogEnd = stringValue(action.End)
+	w.recordDialogDuration = ""
+	if action.Duration != nil {
+		w.recordDialogDuration = strconv.FormatFloat(float64(*action.Duration)/3600, 'f', -1, 64)
+	}
+	w.recordDialogState = recordStateLabel(action.State)
+	w.recordChecklistName = ""
+	w.recordChecklistLast = ""
+	w.recordCommentInput = ""
+	w.recordCommentTab = 0
+	w.loadRecordDetails()
+	w.recordDialogOpen = true
+}
+
+func (w *Workspace) loadRecordDetails() {
+	if w.recordDialogAction.ID == "" {
+		return
+	}
+	comments, err := w.services.RecordComments(w.recordDialogAction.ID)
+	if err != nil {
+		w.message = "读取任务回复失败：" + err.Error()
+		return
+	}
+	checklists, err := w.services.RecordChecklists(w.recordDialogAction.ID)
+	if err != nil {
+		w.message = "读取任务 Checklist 失败：" + err.Error()
+		return
+	}
+	w.recordDialogComments = comments
+	w.recordDialogChecklists = make([]*store.SourceboxChecklist, 0, len(checklists))
+	for i := range checklists {
+		item := checklists[i]
+		w.recordDialogChecklists = append(w.recordDialogChecklists, &item)
+	}
+}
+
+func (w *Workspace) saveRecord() {
+	state, ok := recordStateCode(w.recordDialogState)
+	if !ok {
+		w.message = "请选择有效的任务状态。"
+		return
+	}
+	action := w.recordDialogAction
+	action.Name = w.recordDialogName
+	action.Type = "record"
+	action.State = state
+	action.Remark = optionalString(w.recordDialogRemark)
+	action.Category = optionalString(w.recordDialogCategory)
+	action.Labels = optionalString(w.recordDialogLabels)
+	action.Refs = optionalString(w.recordDialogRefs)
+	action.Start = optionalString(w.recordDialogStart)
+	action.End = optionalString(w.recordDialogEnd)
+	if err := w.services.SaveRecord(action, w.recordDialogDuration); err != nil {
+		w.message = "保存任务失败：" + err.Error()
+		return
+	}
+	w.recordDialogOpen = false
+	w.refresh()
+	w.message = "任务已保存；前往设置同步到服务端。"
+}
+
+func (w *Workspace) recordDetails(c *ui.Context) {
+	ui.Divider(c)
+	ui.Text(c, "Checklist").FontSize(16).Bold()
+	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.TextInput(c, &w.recordChecklistName).Placeholder("Checklist 名称").FillWidth()
+		ui.TextInput(c, &w.recordChecklistLast).Placeholder("目标值").Width(100)
+		if ui.Button(c, "添加").Clicked() {
+			last, err := strconv.Atoi(strings.TrimSpace(w.recordChecklistLast))
+			if err != nil || last < 0 {
+				w.message = "Checklist 目标值必须是非负整数。"
+				return
+			}
+			if err := w.services.SaveRecordChecklist(store.SourceboxChecklist{
+				ActionID: w.recordDialogAction.ID, Content: w.recordChecklistName,
+				First: 0, Last: last, Current: 0,
+			}); err != nil {
+				w.message = "添加 Checklist 失败：" + err.Error()
+				return
+			}
+			w.recordChecklistName, w.recordChecklistLast = "", ""
+			w.loadRecordDetails()
+			w.message = "Checklist 已保存；前往设置同步到服务端。"
+		}
+	})
+	if len(w.recordDialogChecklists) == 0 {
+		ui.Text(c, "还没有 Checklist。").FontSize(12)
+	}
+	for _, checklist := range w.recordDialogChecklists {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, checklist.Content).Grow(1)
+			ui.Text(c, fmt.Sprintf("%d / %d", checklist.Current, checklist.Last)).FontSize(12)
+			if ui.Button(c, "−").Clicked() && checklist.Current > checklist.First {
+				checklist.Current--
+				w.saveChecklist(*checklist)
+			}
+			if ui.Button(c, "+").Clicked() && checklist.Current < checklist.Last {
+				checklist.Current++
+				w.saveChecklist(*checklist)
+			}
+			if ui.Button(c, "删除").Clicked() {
+				if err := w.services.DeleteRecordChecklist(checklist.ID); err != nil {
+					w.message = "删除 Checklist 失败：" + err.Error()
+				} else {
+					w.loadRecordDetails()
+					w.message = "Checklist 已删除；前往设置同步到服务端。"
+				}
+			}
+		})
+	}
+	ui.Divider(c)
+	ui.Text(c, "回复").FontSize(16).Bold()
+	ui.TextArea(c, &w.recordCommentInput).Placeholder("添加回复").Height(70).FillWidth()
+	if ui.Button(c, "添加回复").Clicked() {
+		if err := w.services.AddRecordComment(w.recordDialogAction.ID, w.recordCommentInput); err != nil {
+			w.message = "添加回复失败：" + err.Error()
+		} else {
+			w.recordCommentInput = ""
+			w.loadRecordDetails()
+			w.message = "回复已添加；前往设置同步到服务端。"
+		}
+	}
+	ui.Row(c).Gap(8).Children(func() {
+		if w.recordCommentTab == 0 {
+			ui.PrimaryButton(c, "回复")
+		} else if ui.Button(c, "回复").Clicked() {
+			w.recordCommentTab = 0
+		}
+		if w.recordCommentTab == 1 {
+			ui.PrimaryButton(c, "系统")
+		} else if ui.Button(c, "系统").Clicked() {
+			w.recordCommentTab = 1
+		}
+	})
+	comments := make([]store.SourceboxActionComment, 0)
+	for _, comment := range w.recordDialogComments {
+		isSystem := strings.HasPrefix(comment.Content, "sys-")
+		if (w.recordCommentTab == 1) == isSystem {
+			comments = append(comments, comment)
+		}
+	}
+	if len(comments) == 0 {
+		emptyMessage := "还没有回复。"
+		if w.recordCommentTab == 1 {
+			emptyMessage = "还没有系统消息。"
+		}
+		ui.Text(c, emptyMessage).FontSize(12)
+	}
+	for _, comment := range comments {
+		ui.Column(c).FillWidth().Gap(3).Padding(6).Children(func() {
+			ui.Text(c, comment.Content).FontSize(13)
+			ui.Text(c, displayOptionalTime(stringValue(comment.CreateTime))).FontSize(11)
+		})
+	}
+}
+
+func (w *Workspace) saveChecklist(checklist store.SourceboxChecklist) {
+	if err := w.services.SaveRecordChecklist(checklist); err != nil {
+		w.message = "更新 Checklist 失败：" + err.Error()
+		return
+	}
+	w.loadRecordDetails()
+	w.message = "Checklist 已更新；前往设置同步到服务端。"
+}
+
 func (w *Workspace) openTodoEditor(id string) {
 	todo, err := w.services.GetTodo(id)
 	if err != nil {
@@ -540,6 +940,53 @@ func displayOptionalTime(value string) string {
 		return "—"
 	}
 	return value
+}
+
+func optionalString(value string) *string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil
+	}
+	return &value
+}
+
+func recordStateLabel(state string) string {
+	switch state {
+	case "doing":
+		return "进行中"
+	case "done":
+		return "已完成"
+	case "cancel":
+		return "已取消"
+	default:
+		return "待办"
+	}
+}
+
+func formatRecordLabels(labels string) string {
+	parts := strings.Split(labels, ",")
+	formatted := make([]string, 0, len(parts))
+	for _, label := range parts {
+		if label = strings.TrimSpace(label); label != "" {
+			formatted = append(formatted, "#"+label)
+		}
+	}
+	return strings.Join(formatted, " ")
+}
+
+func recordStateCode(label string) (string, bool) {
+	switch label {
+	case "待办":
+		return "todo", true
+	case "进行中":
+		return "doing", true
+	case "已完成":
+		return "done", true
+	case "已取消":
+		return "cancel", true
+	default:
+		return "", false
+	}
 }
 
 func isErrorMessage(message string) bool {
@@ -724,6 +1171,11 @@ func (w *Workspace) refresh() {
 		w.message = "读取行动数据失败：" + err.Error()
 		return
 	}
+	records, err := w.services.ListRecords()
+	if err != nil {
+		w.message = "读取任务记录失败：" + err.Error()
+		return
+	}
 	todos, err := w.services.ListSourceboxActions("todo", 0)
 	if err != nil {
 		w.message = "读取待办失败：" + err.Error()
@@ -740,7 +1192,7 @@ func (w *Workspace) refresh() {
 		return
 	}
 	w.commands, w.history = commands, history
-	w.actions, w.todos, w.notes, w.photos = actions, todos, notes, photos
+	w.actions, w.records, w.todos, w.notes, w.photos = actions, records, todos, notes, photos
 	w.message = ""
 }
 

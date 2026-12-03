@@ -14,6 +14,8 @@ type SourceboxPendingChange struct {
 	EntityID  string
 	Operation string
 	Action    *SourceboxAction
+	Comment   *SourceboxActionComment
+	Checklist *SourceboxChecklist
 }
 
 func (s *Store) SourceboxSyncCursors() (map[string]string, error) {
@@ -56,15 +58,30 @@ FROM sourcebox_pending_changes ORDER BY id`)
 		return nil, err
 	}
 	for i := range changes {
-		if changes[i].Entity != "action" {
-			return nil, fmt.Errorf("unsupported pending entity %q", changes[i].Entity)
-		}
-		if changes[i].Operation == "save" {
+		switch changes[i].Entity + "/" + changes[i].Operation {
+		case "action/save":
 			action, err := readPendingAction(s.db, changes[i].ID)
 			if err != nil {
 				return nil, err
 			}
 			changes[i].Action = &action
+		case "action/delete", "action-checklist/delete":
+		case "action-comment/save":
+			comment, err := readPendingActionComment(s.db, changes[i].ID)
+			if err != nil {
+				return nil, err
+			}
+			changes[i].Comment = &comment
+		case "action-checklist/save":
+			checklist, err := readPendingChecklist(s.db, changes[i].ID)
+			if err != nil {
+				return nil, err
+			}
+			changes[i].Checklist = &checklist
+		default:
+			return nil, fmt.Errorf(
+				"unsupported pending operation %s/%s", changes[i].Entity, changes[i].Operation,
+			)
 		}
 	}
 	return changes, nil
@@ -114,6 +131,91 @@ VALUES('action',?,'delete')`, actionID)
 	return err
 }
 
+func (s *Store) EnqueueSourceboxActionCommentSave(comment SourceboxActionComment) error {
+	if comment.ID == "" || comment.ActionID == "" || comment.Content == "" {
+		return errors.New("comment ID, action ID, and content are required")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec(`INSERT INTO sourcebox_pending_changes(entity,entity_id,operation)
+VALUES('action-comment',?,'save')`, comment.ActionID)
+	if err != nil {
+		return err
+	}
+	pendingID, err := result.LastInsertId()
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO sourcebox_pending_action_comments
+(pending_id,id,action_id,content,create_time,update_time) VALUES(?,?,?,?,?,?)`,
+		pendingID, comment.ID, comment.ActionID, comment.Content, comment.CreateTime, comment.UpdateTime); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO sourcebox_action_comments(id,action_id,content,create_time)
+VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET action_id=excluded.action_id,
+content=excluded.content,create_time=excluded.create_time`,
+		comment.ID, comment.ActionID, comment.Content, comment.CreateTime); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) EnqueueSourceboxChecklistSave(checklist SourceboxChecklist) error {
+	if checklist.ID == "" || checklist.ActionID == "" || checklist.Content == "" {
+		return errors.New("checklist ID, action ID, and content are required")
+	}
+	if checklist.First > checklist.Current || checklist.Current > checklist.Last {
+		return errors.New("checklist current value must be within its range")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec(`INSERT INTO sourcebox_pending_changes(entity,entity_id,operation)
+VALUES('action-checklist',?,'save')`, checklist.ActionID)
+	if err != nil {
+		return err
+	}
+	pendingID, err := result.LastInsertId()
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO sourcebox_pending_checklists
+(pending_id,id,action_id,content,first_value,last_value,current_value,create_time,update_time)
+VALUES(?,?,?,?,?,?,?,?,?)`,
+		pendingID, checklist.ID, checklist.ActionID, checklist.Content, checklist.First, checklist.Last,
+		checklist.Current, checklist.CreateTime, checklist.UpdateTime); err != nil {
+		return err
+	}
+	if err := upsertSourceboxChecklist(tx, checklist); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) EnqueueSourceboxChecklistDelete(checklistID string) error {
+	if checklistID == "" {
+		return errors.New("checklist ID is required")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO sourcebox_pending_changes(entity,entity_id,operation)
+VALUES('action-checklist',?,'delete')`, checklistID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM sourcebox_checklists WHERE id=?`, checklistID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (s *Store) GetSourceboxAction(actionID string) (SourceboxAction, error) {
 	if actionID == "" {
 		return SourceboxAction{}, errors.New("action ID is required")
@@ -124,7 +226,7 @@ func (s *Store) GetSourceboxAction(actionID string) (SourceboxAction, error) {
 	}
 	for i := len(changes) - 1; i >= 0; i-- {
 		change := changes[i]
-		if change.EntityID != actionID {
+		if change.Entity != "action" || change.EntityID != actionID {
 			continue
 		}
 		if change.Operation == "delete" {
@@ -163,11 +265,37 @@ func (s *Store) CompleteSourceboxChange(change SourceboxPendingChange) error {
 		if _, err := tx.Exec(`DELETE FROM sourcebox_actions WHERE id=?`, change.EntityID); err != nil {
 			return err
 		}
+	case change.Entity == "action-comment" && change.Operation == "save":
+		if change.Comment == nil {
+			return errors.New("pending action comment save is missing its comment")
+		}
+		comment := change.Comment
+		if _, err := tx.Exec(`INSERT INTO sourcebox_action_comments(id,action_id,content,create_time)
+VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET action_id=excluded.action_id,
+content=excluded.content,create_time=excluded.create_time`,
+			comment.ID, comment.ActionID, comment.Content, comment.CreateTime); err != nil {
+			return err
+		}
+	case change.Entity == "action-checklist" && change.Operation == "save":
+		if change.Checklist == nil {
+			return errors.New("pending checklist save is missing its checklist")
+		}
+		if err := upsertSourceboxChecklist(tx, *change.Checklist); err != nil {
+			return err
+		}
+	case change.Entity == "action-checklist" && change.Operation == "delete":
+		if _, err := tx.Exec(`DELETE FROM sourcebox_checklists WHERE id=?`, change.EntityID); err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf("unsupported pending operation %s/%s", change.Entity, change.Operation)
 	}
-	if _, err := tx.Exec(`DELETE FROM sourcebox_pending_actions WHERE pending_id=?`, change.ID); err != nil {
-		return err
+	for _, table := range []string{
+		"sourcebox_pending_actions", "sourcebox_pending_action_comments", "sourcebox_pending_checklists",
+	} {
+		if _, err := tx.Exec("DELETE FROM "+table+" WHERE pending_id=?", change.ID); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec(`DELETE FROM sourcebox_pending_changes WHERE id=?`, change.ID); err != nil {
 		return err
@@ -176,7 +304,7 @@ func (s *Store) CompleteSourceboxChange(change SourceboxPendingChange) error {
 }
 
 func (s *Store) effectiveSourceboxActionSummaries() ([]SourceboxActionSummary, error) {
-	rows, err := s.db.Query(`SELECT id,name,type,state,COALESCE(category,''),COALESCE(remark,''),
+	rows, err := s.db.Query(`SELECT id,name,type,state,COALESCE(category,''),COALESCE(labels,''),COALESCE(remark,''),
 COALESCE(start_at,''),COALESCE(end_at,''),COALESCE(duration,0),COALESCE(start_at,create_time,'')
 FROM sourcebox_actions`)
 	if err != nil {
@@ -188,7 +316,7 @@ FROM sourcebox_actions`)
 		var action SourceboxActionSummary
 		var sortKey string
 		if err := rows.Scan(&action.ID, &action.Name, &action.Type, &action.State, &action.Category,
-			&action.Remark, &action.Start, &action.End, &action.Duration, &sortKey); err != nil {
+			&action.Labels, &action.Remark, &action.Start, &action.End, &action.Duration, &sortKey); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -207,6 +335,9 @@ FROM sourcebox_actions`)
 		return nil, err
 	}
 	for _, change := range pending {
+		if change.Entity != "action" {
+			continue
+		}
 		switch change.Operation {
 		case "delete":
 			delete(actions, change.EntityID)
@@ -218,8 +349,9 @@ FROM sourcebox_actions`)
 			action := change.Action
 			actions[action.ID] = SourceboxActionSummary{
 				ID: action.ID, Name: action.Name, Type: action.Type, State: action.State,
-				Category: derefString(action.Category), Remark: derefString(action.Remark),
-				Start: derefString(action.Start), End: derefString(action.End),
+				Category: derefString(action.Category), Labels: derefString(action.Labels),
+				Remark: derefString(action.Remark),
+				Start:  derefString(action.Start), End: derefString(action.End),
 				Duration: derefInt(action.Duration),
 			}
 			sortKeys[action.ID] = derefString(action.Start)
@@ -244,6 +376,35 @@ func readPendingAction(db *sql.DB, pendingID int64) (SourceboxAction, error) {
 	return scanSourceboxAction(db.QueryRow(`SELECT id,name,icon,action_index,device,type,state,category,rating,comments_json,labels,
 refs,remark,start_at,end_at,duration,create_time,update_time
 FROM sourcebox_pending_actions WHERE pending_id=?`, pendingID))
+}
+
+func readPendingActionComment(db *sql.DB, pendingID int64) (SourceboxActionComment, error) {
+	var comment SourceboxActionComment
+	var createTime, updateTime sql.NullString
+	err := db.QueryRow(`SELECT id,action_id,content,create_time,update_time
+FROM sourcebox_pending_action_comments WHERE pending_id=?`, pendingID).
+		Scan(&comment.ID, &comment.ActionID, &comment.Content, &createTime, &updateTime)
+	if err != nil {
+		return comment, err
+	}
+	comment.CreateTime = nullableString(createTime)
+	comment.UpdateTime = nullableString(updateTime)
+	return comment, nil
+}
+
+func readPendingChecklist(db *sql.DB, pendingID int64) (SourceboxChecklist, error) {
+	var checklist SourceboxChecklist
+	var createTime, updateTime sql.NullString
+	err := db.QueryRow(`SELECT id,action_id,content,first_value,last_value,current_value,create_time,update_time
+FROM sourcebox_pending_checklists WHERE pending_id=?`, pendingID).
+		Scan(&checklist.ID, &checklist.ActionID, &checklist.Content, &checklist.First,
+			&checklist.Last, &checklist.Current, &createTime, &updateTime)
+	if err != nil {
+		return checklist, err
+	}
+	checklist.CreateTime = nullableString(createTime)
+	checklist.UpdateTime = nullableString(updateTime)
+	return checklist, nil
 }
 
 func readSourceboxAction(db *sql.DB, actionID string) (SourceboxAction, error) {
@@ -304,6 +465,18 @@ create_time=excluded.create_time,update_time=excluded.update_time`,
 		action.ID, action.Name, action.Icon, action.Index, action.Device, action.Type, action.State,
 		action.Category, action.Rating, string(comments), action.Labels, action.Refs, action.Remark,
 		action.Start, action.End, action.Duration, action.CreateTime, action.UpdateTime)
+	return err
+}
+
+func upsertSourceboxChecklist(tx *sql.Tx, checklist SourceboxChecklist) error {
+	_, err := tx.Exec(`INSERT INTO sourcebox_checklists
+(id,action_id,content,first_value,last_value,current_value,create_time,update_time)
+VALUES(?,?,?,?,?,?,?,?)
+ON CONFLICT(id) DO UPDATE SET action_id=excluded.action_id,content=excluded.content,
+first_value=excluded.first_value,last_value=excluded.last_value,
+current_value=excluded.current_value,update_time=excluded.update_time`,
+		checklist.ID, checklist.ActionID, checklist.Content, checklist.First, checklist.Last,
+		checklist.Current, checklist.CreateTime, checklist.UpdateTime)
 	return err
 }
 

@@ -218,6 +218,60 @@ func TestSyncStopsBeforeDownloadWhenPendingChangePushFails(t *testing.T) {
 	}
 }
 
+func TestPushesPendingRecordCommentsAndChecklists(t *testing.T) {
+	var requests []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	db, err := store.Open(filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.SaveSourceboxAction(store.SourceboxAction{
+		ID: "record-1", Name: "Task", Type: "record", State: "todo",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.EnqueueSourceboxActionCommentSave(store.SourceboxActionComment{
+		ID: "comment-1", ActionID: "record-1", Content: "Progress",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.EnqueueSourceboxChecklistSave(store.SourceboxChecklist{
+		ID: "check-1", ActionID: "record-1", Content: "Review", Last: 2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.EnqueueSourceboxChecklistDelete("check-1"); err != nil {
+		t.Fatal(err)
+	}
+	services := New(db)
+	if err := services.SetBackendURL(server.URL); err != nil {
+		t.Fatal(err)
+	}
+	changes, err := db.SourceboxPendingChanges()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range changes {
+		if err := services.pushSourceboxChange(change); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{
+		"POST /action/comment/record-1",
+		"POST /action/checklist/record-1",
+		"DELETE /action/checklist/check-1",
+	}
+	if !reflect.DeepEqual(requests, want) {
+		t.Fatalf("record detail push requests = %#v, want %#v", requests, want)
+	}
+}
+
 func TestSyncPushesPendingChangesInQueueOrder(t *testing.T) {
 	var pushed []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

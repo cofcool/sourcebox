@@ -113,6 +113,28 @@ func (s *Services) pushSourceboxChange(change store.SourceboxPendingChange) erro
 		method, path, body = "POST", "/action", string(encoded)
 	case "action/delete":
 		method, path = "DELETE", "/action/"+url.PathEscape(change.EntityID)
+	case "action-comment/save":
+		if change.Comment == nil {
+			return fmt.Errorf("pending action comment save %d is missing comment fields", change.ID)
+		}
+		encoded, err := json.Marshal(change.Comment)
+		if err != nil {
+			return fmt.Errorf("encode action comment: %w", err)
+		}
+		method, path, body = "POST",
+			"/action/comment/"+url.PathEscape(change.EntityID), string(encoded)
+	case "action-checklist/save":
+		if change.Checklist == nil {
+			return fmt.Errorf("pending checklist save %d is missing checklist fields", change.ID)
+		}
+		encoded, err := json.Marshal(change.Checklist)
+		if err != nil {
+			return fmt.Errorf("encode action checklist: %w", err)
+		}
+		method, path, body = "POST",
+			"/action/checklist/"+url.PathEscape(change.EntityID), string(encoded)
+	case "action-checklist/delete":
+		method, path = "DELETE", "/action/checklist/"+url.PathEscape(change.EntityID)
 	default:
 		return fmt.Errorf("unsupported pending operation %s/%s", change.Entity, change.Operation)
 	}

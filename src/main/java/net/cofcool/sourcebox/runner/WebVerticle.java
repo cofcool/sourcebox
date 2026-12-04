@@ -14,6 +14,7 @@ import net.cofcool.sourcebox.*;
 import net.cofcool.sourcebox.Tool.Args;
 import net.cofcool.sourcebox.Tool.RunnerType;
 import net.cofcool.sourcebox.internal.api.CommandIndex;
+import net.cofcool.sourcebox.internal.api.KosyncIndex;
 import net.cofcool.sourcebox.internal.api.LuceneSearchService;
 import net.cofcool.sourcebox.internal.api.NoteIndex;
 import net.cofcool.sourcebox.internal.api.PhotoIndex;
@@ -173,6 +174,7 @@ public class WebVerticle extends AbstractVerticle implements VertxDeployer {
         router.route("/*").subRouter(NoteIndex.buildRouter(vertx));
         router.route("/*").subRouter(CommandIndex.buildRouter(vertx));
         router.route("/*").subRouter(PhotoIndex.buildRouter(vertx));
+        router.route("/*").subRouter(KosyncIndex.buildRouter(vertx));
 
         for (Tool tool : tools) {
             String toolName = tool.name().name();

@@ -907,7 +907,7 @@ public class ActionService {
 
     public Future<Comment> saveComment(String actionId, Comment pojo) {
         return commentSqlRepository.save(Comment.builder()
-            .id(StringUtils.defaultIfBlank(pojo.id(), System.currentTimeMillis() + ""))
+            .id(StringUtils.defaultIfBlank(pojo.id(), Utils.generateShortUUID()))
             .actionId(actionId).content(pojo.content())
             .createTime(pojo.createTime() != null ? pojo.createTime() : LocalDateTime.now()).updateTime(LocalDateTime.now())
             .build()
@@ -922,7 +922,7 @@ public class ActionService {
 
     public Future<CheckList> saveCheckList(String actionId, CheckList pojo, boolean saveComment) {
         return checklistSqlRepository.save(CheckList.builder()
-            .id(StringUtils.isBlank(pojo.id()) ? System.currentTimeMillis() + "" : pojo.id())
+            .id(StringUtils.defaultIfBlank(pojo.id(), Utils.generateShortUUID()))
             .actionId(actionId)
             .content(pojo.content())
             .first(pojo.first())

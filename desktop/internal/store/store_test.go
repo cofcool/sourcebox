@@ -25,6 +25,74 @@ func TestStoreCommandRoundTrip(t *testing.T) {
 	}
 }
 
+func TestClearDatabasePreservesApplicationSettingsAndBuiltins(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	if err := s.SetConfig("api.base_url", "https://api.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveCommand(Command{
+		ID: "custom.test", Name: "Custom", Kind: "custom", Executable: "echo", TimeoutSeconds: 5,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddHistory(History{CommandID: "custom.test", Command: "Custom"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveSourceboxSnapshot(SourceboxSnapshot{
+		Actions: []SourceboxExport{{
+			Record: SourceboxAction{ID: "action-1", Name: "Book", Type: "book", State: "todo"},
+		}},
+		Notes: []SourceboxNote{{ID: "note-1", Content: "note"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnqueueSourceboxActionSave(SourceboxAction{
+		ID: "pending-1", Name: "Pending", Type: "book", State: "todo",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.ClearDatabase(); err != nil {
+		t.Fatal(err)
+	}
+	config, err := s.GetConfig("api.base_url")
+	if err != nil || config != "https://api.example.com" {
+		t.Fatalf("preserved app config = %q, error = %v", config, err)
+	}
+	commands, err := s.ListCommands()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(commands) != 3 {
+		t.Fatalf("commands after clear = %+v", commands)
+	}
+	for _, command := range commands {
+		if command.Kind != "builtin" {
+			t.Fatalf("custom command was not cleared: %+v", command)
+		}
+	}
+	history, err := s.ListHistory(50)
+	if err != nil || len(history) != 0 {
+		t.Fatalf("history after clear = %+v, error = %v", history, err)
+	}
+	counts, err := s.SourceboxCounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts.Actions != 0 || counts.Notes != 0 {
+		t.Fatalf("Sourcebox counts after clear = %+v", counts)
+	}
+	pending, err := s.SourceboxPendingChanges()
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("pending changes after clear = %+v, error = %v", pending, err)
+	}
+}
+
 func TestSourceboxSnapshotMapsAndroidFieldsToSQLite(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "data"))
 	if err != nil {

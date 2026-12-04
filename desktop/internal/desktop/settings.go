@@ -9,9 +9,10 @@ import (
 
 // Settings is the state and native view for the application settings window.
 type Settings struct {
-	services   *service.Services
-	backendURL string
-	message    string
+	services         *service.Services
+	backendURL       string
+	message          string
+	clearConfirmOpen bool
 }
 
 func NewSettings(s *service.Services) *Settings {
@@ -47,6 +48,9 @@ func (s *Settings) View(c *ui.Context) {
 				s.message = fmt.Sprintf("Incremental sync complete: %d actions, %d photos, %d albums.", counts.Actions, counts.Photos, counts.PhotoAlbums)
 			}
 		}
+		if ui.Button(c, "Clear database").Clicked() {
+			s.clearConfirmOpen = true
+		}
 		if ui.Button(c, "Full sync").Clicked() {
 			counts, err := s.services.FullSyncSourceboxData()
 			if err != nil {
@@ -55,5 +59,28 @@ func (s *Settings) View(c *ui.Context) {
 				s.message = fmt.Sprintf("Full sync complete: %d actions, %d photos, %d albums.", counts.Actions, counts.Photos, counts.PhotoAlbums)
 			}
 		}
+	})
+	ui.Modal(c, &s.clearConfirmOpen, func() {
+		ui.Column(c).Width(480).Padding(24).Gap(14).
+			Background(ui.RGB(255, 255, 255)).Radius(12).Children(func() {
+			ui.Text(c, "Clear local database?").FontSize(20).Bold()
+			ui.Text(
+				c,
+				"This permanently removes locally synced data, pending sync changes, command history, and custom commands. Backend data, app settings, and built-in commands are not affected.",
+			).FontSize(13)
+			ui.Row(c).Gap(10).Children(func() {
+				if ui.Button(c, "Cancel").Clicked() {
+					s.clearConfirmOpen = false
+				}
+				if ui.PrimaryButton(c, "Clear database").Clicked() {
+					if err := s.services.ClearDatabase(); err != nil {
+						s.message = "Clear database failed: " + err.Error()
+					} else {
+						s.message = "Local database cleared."
+					}
+					s.clearConfirmOpen = false
+				}
+			})
+		})
 	})
 }

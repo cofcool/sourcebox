@@ -58,6 +58,7 @@ type Workspace struct {
 	todoTitle               string
 	todoRemark              string
 	todoDialogOpen          bool
+	clearDatabaseDialogOpen bool
 	todoDialogID            string
 	todoDialogTitle         string
 	todoDialogRemark        string
@@ -274,6 +275,24 @@ func (w *Workspace) View(c *ui.Context) {
 				}
 				if ui.Button(c, "取消").Clicked() {
 					w.todoDialogOpen = false
+				}
+			})
+		})
+	})
+	ui.Modal(c, &w.clearDatabaseDialogOpen, func() {
+		ui.Column(c).Width(500).Padding(24).Gap(14).
+			Background(ui.RGB(255, 255, 255)).Radius(12).Children(func() {
+			ui.Text(c, "清空本地数据库？").FontSize(20).Bold()
+			ui.Text(
+				c,
+				"此操作将永久删除本地同步数据、待同步变更、命令历史和自定义命令。不会删除服务端数据、应用设置或内置命令。",
+			).FontSize(13)
+			ui.Row(c).Gap(10).Children(func() {
+				if ui.Button(c, "取消").Clicked() {
+					w.clearDatabaseDialogOpen = false
+				}
+				if ui.PrimaryButton(c, "确认清空").Clicked() {
+					w.clearDatabase()
 				}
 			})
 		})
@@ -1529,6 +1548,9 @@ func (w *Workspace) settingsPage(c *ui.Context) {
 			if ui.PrimaryButton(c, "增量同步").Clicked() {
 				w.sync()
 			}
+			if ui.Button(c, "清空数据库").Clicked() {
+				w.clearDatabaseDialogOpen = true
+			}
 			if ui.Button(c, "全量同步").Clicked() {
 				w.fullSync()
 			}
@@ -1537,6 +1559,19 @@ func (w *Workspace) settingsPage(c *ui.Context) {
 	w.panel(c, "关于", "", func() {
 		ui.Text(c, app.About()).FontSize(12)
 	})
+}
+
+func (w *Workspace) clearDatabase() {
+	if err := w.services.ClearDatabase(); err != nil {
+		w.message = "清空数据库失败：" + err.Error()
+		w.clearDatabaseDialogOpen = false
+		return
+	}
+	w.clearDatabaseDialogOpen = false
+	w.refresh()
+	if w.message == "" {
+		w.message = "本地数据库已清空。"
+	}
 }
 
 func (w *Workspace) panel(c *ui.Context, title, detail string, body func()) {

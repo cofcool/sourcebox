@@ -38,6 +38,7 @@ func New(db *store.Store) *Services {
 
 func (s *Services) ListCommands() ([]store.Command, error)         { return s.store.ListCommands() }
 func (s *Services) ClearBusinessData() error                       { return s.store.ClearBusinessData() }
+func (s *Services) ClearDatabase() error                           { return s.store.ClearDatabase() }
 func (s *Services) ListHistory(limit int) ([]store.History, error) { return s.store.ListHistory(limit) }
 func (s *Services) DeleteCustomCommand(id string) error            { return s.store.DeleteCustomCommand(id) }
 

@@ -251,6 +251,55 @@ func (s *Store) ClearBusinessData() error {
 	return tx.Commit()
 }
 
+// ClearDatabase removes all local business data and pending sync changes while preserving
+// application settings and built-in commands.
+func (s *Store) ClearDatabase() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin database clear: %w", err)
+	}
+	defer tx.Rollback()
+
+	tables := []string{
+		"command_history",
+		"commands",
+		"sourcebox_notes",
+		"sourcebox_todos",
+		"sourcebox_commands",
+		"sourcebox_actions",
+		"sourcebox_action_comments",
+		"sourcebox_checklists",
+		"sourcebox_habits",
+		"sourcebox_action_types",
+		"sourcebox_recommendations",
+		"sourcebox_photo_albums",
+		"sourcebox_photos",
+		"sourcebox_smart_albums",
+		"sourcebox_photo_backup_jobs",
+		"sourcebox_photo_backup_config",
+		"sourcebox_tool_definitions",
+		"sourcebox_tool_arguments",
+		"sourcebox_tool_events",
+		"sourcebox_habit_value_changes",
+		"sourcebox_metadata",
+		"sourcebox_sync_state",
+		"sourcebox_pending_changes",
+		"sourcebox_pending_actions",
+		"sourcebox_pending_action_comments",
+		"sourcebox_pending_checklists",
+	}
+	for _, table := range tables {
+		query := "DELETE FROM " + table
+		if table == "commands" {
+			query += " WHERE kind='custom'"
+		}
+		if _, err := tx.Exec(query); err != nil {
+			return fmt.Errorf("clear table %s: %w", table, err)
+		}
+	}
+	return tx.Commit()
+}
+
 func (s *Store) DeleteConfig(key string) error {
 	_, err := s.db.Exec(`DELETE FROM app_config WHERE key=?`, key)
 	return err

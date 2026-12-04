@@ -52,6 +52,19 @@ jobs:
         working-directory: android
         run: ./gradlew --no-daemon :app:assembleDebug
 
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+
+      - name: Build desktop app
+        working-directory: desktop
+        run: go tool mygo build
+
+      - name: Package desktop app
+        run: zip -r desktop/build/TheSourceBox-linux-amd64-all.zip desktop/build/linux-amd64
+
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
@@ -74,4 +87,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
-        run: gh release create "$TAG" target/sourcebox-bin.zip android/app/build/outputs/apk/debug/TheSourceBox-debug.apk --title "$TAG" --notes-file ./target/changelog-runWithLatest.md
+        run: gh release create "$TAG" target/sourcebox-bin.zip android/app/build/outputs/apk/debug/TheSourceBox-debug.apk desktop/build/TheSourceBox-linux-amd64-all.zip --title "$TAG" --notes-file ./target/changelog-runWithLatest.md

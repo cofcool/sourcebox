@@ -2,25 +2,19 @@ package net.cofcool.sourcebox.internal.api;
 
 import io.vertx.core.Future;
 import io.vertx.core.json.JsonObject;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.SecureRandom;
-import java.security.spec.KeySpec;
-import java.time.LocalDateTime;
-import java.util.Base64;
-import java.util.HexFormat;
-import javax.crypto.SecretKeyFactory;
-import javax.crypto.spec.PBEKeySpec;
 import net.cofcool.sourcebox.internal.api.entity.KosyncProgress;
 import net.cofcool.sourcebox.internal.api.entity.KosyncUser;
-import net.cofcool.sourcebox.util.QueryBuilder;
 import net.cofcool.sourcebox.util.RepositoryUtil;
 import net.cofcool.sourcebox.util.SqlRepository;
+import net.cofcool.sourcebox.util.Utils;
+
+import java.security.SecureRandom;
+import java.time.LocalDateTime;
+import java.util.HexFormat;
+import java.util.Objects;
 
 public class KosyncService {
 
-    private static final int PBKDF2_ITERATIONS = 120_000;
-    private static final int PBKDF2_KEY_LENGTH = 256;
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final SqlRepository<KosyncUser> userRepository =
@@ -49,7 +43,7 @@ public class KosyncService {
                 return userRepository.save(KosyncUser.builder()
                     .username(username)
                     .passwordSalt(salt)
-                    .passwordHash(hashPassword(normalizePassword(password), salt))
+                    .passwordHash(Utils.md5(password))
                     .createTime(LocalDateTime.now())
                     .build());
             } catch (Exception e) {
@@ -63,7 +57,7 @@ public class KosyncService {
             return Future.succeededFuture(false);
         }
         return userRepository.find(username)
-            .map(user -> verifyPassword(normalizePassword(password), user.passwordSalt(), user.passwordHash()))
+            .map(user -> verifyPassword(password, user.passwordSalt(), user.passwordHash()))
             .recover(error -> Future.succeededFuture(false));
     }
 
@@ -121,55 +115,13 @@ public class KosyncService {
 
     private static boolean isValidUsername(String username) {
         return username != null
-            && username.length() >= 1
+            && !username.isEmpty()
             && username.length() <= 100
             && username.matches("[A-Za-z0-9._@-]+");
     }
 
-    private static String normalizePassword(String password) {
-        if (password.matches("(?i)[0-9a-f]{32}")) {
-            return password.toLowerCase();
-        }
-        return md5Hex(password);
-    }
-
-    private static String md5Hex(String value) {
-        try {
-            byte[] digest = MessageDigest.getInstance("MD5")
-                .digest(value.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (Exception e) {
-            throw new IllegalStateException("MD5 password hashing failed", e);
-        }
-    }
-
-    private static String hashPassword(String password, String saltHex) {
-        try {
-            byte[] salt = HexFormat.of().parseHex(saltHex);
-            KeySpec spec = new PBEKeySpec(password.toCharArray(), salt, PBKDF2_ITERATIONS, PBKDF2_KEY_LENGTH);
-            SecretKeyFactory factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
-            return Base64.getEncoder().encodeToString(factory.generateSecret(spec).getEncoded());
-        } catch (Exception e) {
-            throw new IllegalStateException("Password hashing failed", e);
-        }
-    }
-
     private static boolean verifyPassword(String password, String salt, String expectedHash) {
-        if (salt == null || expectedHash == null) {
-            return false;
-        }
-        return constantTimeEquals(expectedHash, hashPassword(password, salt));
-    }
-
-    private static boolean constantTimeEquals(String left, String right) {
-        if (left.length() != right.length()) {
-            return false;
-        }
-        int difference = 0;
-        for (int i = 0; i < left.length(); i++) {
-            difference |= left.charAt(i) ^ right.charAt(i);
-        }
-        return difference == 0;
+        return Objects.equals(expectedHash, password);
     }
 
     public static class KosyncException extends Exception {

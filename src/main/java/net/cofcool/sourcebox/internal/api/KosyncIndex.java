@@ -4,9 +4,10 @@ import io.vertx.core.Vertx;
 import io.vertx.core.json.JsonObject;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
+import net.cofcool.sourcebox.util.VertxUtils;
+
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
-import net.cofcool.sourcebox.util.VertxUtils;
 
 public class KosyncIndex {
 
@@ -45,27 +46,22 @@ public class KosyncIndex {
 
     private static void authenticate(RoutingContext context, KosyncService service) {
         Credentials credentials = readCredentials(context);
-        if (credentials == null && context.body().asJsonObject() != null) {
-            JsonObject body = context.body().asJsonObject();
-            if (body.containsKey("username") && body.containsKey("password")) {
-                credentials = new Credentials(body.getString("username"), body.getString("password"));
-            }
-        }
         if (credentials == null) {
             context.response().setStatusCode(401).putHeader("Content-Type", "application/json")
                 .end(new JsonObject().put("authorized", false).encode());
             return;
         }
 
-        Credentials resolvedCredentials = credentials;
-        service.authenticate(resolvedCredentials.username(), resolvedCredentials.password()).onSuccess(authorized ->
-            context.response()
-                .setStatusCode(authorized ? 200 : 401)
-                .putHeader("Content-Type", "application/json")
-                .end(new JsonObject()
-                    .put("authorized", authorized)
-                    .put("username", resolvedCredentials.username())
-                    .encode()));
+        service.authenticate(credentials.username(), credentials.password())
+            .onSuccess(authorized ->
+                context.response()
+                    .setStatusCode(authorized ? 200 : 401)
+                    .putHeader("Content-Type", "application/json")
+                    .end(new JsonObject()
+                        .put("authorized", authorized)
+                        .put("username", credentials.username())
+                        .encode())
+            );
     }
 
     private static void saveProgress(RoutingContext context, KosyncService service) {

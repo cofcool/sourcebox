@@ -6,13 +6,12 @@ import io.vertx.junit5.VertxExtension;
 import io.vertx.junit5.VertxTestContext;
 import net.cofcool.sourcebox.BaseTest;
 import net.cofcool.sourcebox.util.SqlRepository;
+import net.cofcool.sourcebox.util.Utils;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 @ExtendWith(VertxExtension.class)
 class KosyncServiceTest extends BaseTest {
@@ -28,7 +27,7 @@ class KosyncServiceTest extends BaseTest {
     @Test
     void createsAndAuthenticatesUser(VertxTestContext context) {
         service.createUser("kosync_test", "secret")
-            .compose(user -> service.authenticate("kosync_test", "5ebe2294ecd0e0f08eab7690d2a6ee69"))
+            .compose(user -> service.authenticate("kosync_test", Utils.md5("secret")))
             .onComplete(context.succeeding(authorized -> context.verify(() -> {
                 assertTrue(authorized);
                 context.completeNow();

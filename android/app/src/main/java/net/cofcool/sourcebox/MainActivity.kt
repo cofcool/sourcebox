@@ -755,7 +755,7 @@ private fun SourceboxApp(
                     }
                 )
                 "book-detail" -> selectedBook?.let { book ->
-                    BookDetailScreen(book, Modifier.padding(padding))
+                    BookDetailScreen(vm, book, Modifier.padding(padding))
                 }
                 "action-search" -> ActionSearchScreen(
                     vm = vm,
@@ -1392,7 +1392,6 @@ private fun PhotosScreen(
                 Spacer(Modifier.width(8.dp))
                 OutlinedButton(onClick = { showCreate = true }) { Text("新建相册") }
             }
-            if (error != null) Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
             if (albums.isEmpty() && smartAlbums.isEmpty()) {
                 EmptyState("暂无相册。可新建相册或创建按标签筛选的智能相册。")
             } else {
@@ -3105,7 +3104,56 @@ private fun BookRecordScreen(
 }
 
 @Composable
-private fun BookDetailScreen(book: ActionRecord, modifier: Modifier) {
+private fun BookDetailScreen(vm: ToolboxViewModel, book: ActionRecord, modifier: Modifier) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val preferences = remember(context) {
+        context.getSharedPreferences("sourcebox", android.content.Context.MODE_PRIVATE)
+    }
+    var downloadDirectoryUri by remember {
+        mutableStateOf(preferences.getString("book_download_directory_uri", "").orEmpty())
+    }
+    var downloading by remember { mutableStateOf(false) }
+    val hasDownloadPath = book.remark.orEmpty()
+        .split(";")
+        .any { part ->
+            part.trim().let { it.startsWith("path:") && it.substringAfter("path:").isNotBlank() }
+        }
+
+    fun downloadBook(directoryUri: String) {
+        scope.launch {
+            downloading = true
+            try {
+                vm.downloadBook(book.id, directoryUri)
+                vm.showMessage("《${book.name}》已下载")
+            } catch (error: Exception) {
+                vm.showMessage("书籍下载失败：${error.message ?: "未知错误"}")
+            } finally {
+                downloading = false
+            }
+        }
+    }
+
+    val directoryPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+                downloadDirectoryUri = uri.toString()
+                preferences.edit()
+                    .putString("book_download_directory_uri", downloadDirectoryUri)
+                    .apply()
+                downloadBook(downloadDirectoryUri)
+            } catch (error: Exception) {
+                vm.showMessage("无法保存书籍下载目录：${error.message ?: "未知错误"}")
+            }
+        }
+    }
+
     Column(
         modifier
             .fillMaxSize()
@@ -3123,6 +3171,32 @@ private fun BookDetailScreen(book: ActionRecord, modifier: Modifier) {
         book.start?.takeIf(String::isNotBlank)?.let { Text("开始：$it") }
         book.end?.takeIf(String::isNotBlank)?.let { Text("结束：$it") }
         book.createTime?.takeIf(String::isNotBlank)?.let { Text("创建时间：$it") }
+        if (hasDownloadPath) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Button(
+                    onClick = {
+                        if (downloadDirectoryUri.isBlank()) {
+                            directoryPicker.launch(null)
+                        } else {
+                            downloadBook(downloadDirectoryUri)
+                        }
+                    },
+                    enabled = !downloading
+                ) {
+                    if (downloading) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                    } else {
+                        Icon(Icons.Default.Download, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(if (downloading) "正在下载" else "下载书籍")
+                }
+            }
+        }
     }
 }
 

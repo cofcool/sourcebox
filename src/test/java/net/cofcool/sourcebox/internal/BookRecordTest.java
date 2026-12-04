@@ -74,7 +74,7 @@ class BookRecordTest extends BaseTest {
         var files = BookRecord.scanBooks(tmpDir, false, "ebook", "mac");
         Assertions.assertEquals(1, files.size());
         Assertions.assertEquals("book", files.getFirst().name());
-        Assertions.assertEquals("path: series/volume-1/book.epub;size: 0.00 KB", files.getFirst().remark());
+        Assertions.assertEquals("path: " + nested.resolve("book.epub").toAbsolutePath().toString() + ";size: 0.00 KB", files.getFirst().remark());
         Assertions.assertEquals("epub", files.getFirst().labels());
         Assertions.assertEquals("ebook", files.getFirst().category());
         Assertions.assertEquals("book", files.getFirst().type());

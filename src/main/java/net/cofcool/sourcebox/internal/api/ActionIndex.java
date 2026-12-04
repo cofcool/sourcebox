@@ -5,6 +5,8 @@ import io.vertx.core.MultiMap;
 import io.vertx.core.Vertx;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -90,6 +92,28 @@ public class ActionIndex {
             r.queryParams().get("category")
         ));
         router.get("/statistics/timer").respond(r -> actionService.findTimerDailyStatistics());
+
+        router.get("/book/download/:actionId").handler(r ->
+            actionService.findBookDownloadPath(r.pathParam("actionId"))
+                .onSuccess(path -> {
+                    String fileName = path.getFileName().toString();
+                    String encodedFileName = URLEncoder.encode(fileName, StandardCharsets.UTF_8)
+                        .replace("+", "%20");
+                    r.response()
+                        .putHeader("Content-Type", "application/octet-stream")
+                        .putHeader(
+                            "Content-Disposition",
+                            "attachment; filename*=UTF-8''" + encodedFileName
+                        )
+                        .sendFile(path.toString())
+                        .onFailure(error -> {
+                            if (!r.response().ended()) {
+                                r.response().setStatusCode(404).end("Book file is unavailable");
+                            }
+                        });
+                })
+                .onFailure(error -> r.response().setStatusCode(404).end("Book file is unavailable"))
+        );
 
         router.get("/:actionId").respond(r -> actionService.find(r.pathParam("actionId")));
 

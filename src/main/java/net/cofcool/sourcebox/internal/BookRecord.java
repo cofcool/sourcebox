@@ -124,8 +124,7 @@ public class BookRecord extends BaseRecord {
                         if (folders) {
                             remark = "size: " + PathUtils.countDirectory(path).getFileCounter().getLong();
                         } else {
-                            remark = "path: " + root.relativize(path).toString()
-                                .replace(File.separatorChar, '/')
+                            remark = "path: " + path.toAbsolutePath().toString()
                                 + ";" +
                                 "size: " + DataSize.of(String.valueOf(Files.size(path)));
                         }

@@ -4,6 +4,9 @@ import io.vertx.core.Future;
 import io.vertx.core.Vertx;
 import io.vertx.junit5.VertxExtension;
 import io.vertx.junit5.VertxTestContext;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.Period;
 import java.util.List;
@@ -34,6 +37,57 @@ class ActionServiceTest extends BaseTest {
     static ActionService actionService;
 
     static ActionRecord defaultRecord;
+
+    @Test
+    void parseBookPathFromRemark() {
+        Assertions.assertEquals(
+            "/books/a book.epub",
+            ActionService.parseBookPath("path: /books/a book.epub;size: 1.00 KB")
+        );
+    }
+
+    @Test
+    void parseBookPathAfterOtherRemarkFields() {
+        Assertions.assertEquals(
+            Path.of("/books/a book.epub").toString(),
+            ActionService.parseBookPath("size: 1.00 KB;path: /books/a book.epub")
+        );
+    }
+
+    @Test
+    void parseBookPathRejectsMissingPath() {
+        Assertions.assertThrows(
+            IllegalArgumentException.class,
+            () -> ActionService.parseBookPath("size: 1.00 KB")
+        );
+    }
+
+    @Test
+    void findBookDownloadPathForBookRecord(VertxTestContext testContext) throws IOException {
+        Path bookFile = Files.createTempFile("sourcebox-book-download", ".epub");
+        bookFile.toFile().deleteOnExit();
+        LocalDateTime now = LocalDateTime.now();
+        ActionRecord book = ActionRecord.builder()
+            .name("downloadable test book")
+            .type(Type.book.name())
+            .state(ActionState.todo.name())
+            .remark("path: " + bookFile + ";size: 0 KB")
+            .start(now)
+            .createTime(now)
+            .updateTime(now)
+            .build();
+
+        actionService.saveAction(book)
+            .compose(saved -> actionService.findBookDownloadPath(saved.id()))
+            .onComplete(testContext.succeeding(path -> testContext.verify(() -> {
+                try {
+                    Assertions.assertEquals(bookFile, path);
+                    testContext.completeNow();
+                } finally {
+                    Files.deleteIfExists(bookFile);
+                }
+            })));
+    }
 
     @BeforeAll
     static void setup(Vertx vertx, VertxTestContext testContext) {

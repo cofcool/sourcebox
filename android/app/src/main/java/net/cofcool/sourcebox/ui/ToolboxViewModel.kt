@@ -260,6 +260,9 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
     suspend fun smartAlbums(): List<SmartAlbum> =
         withContext(Dispatchers.IO) { api.smartAlbums() }
 
+    suspend fun downloadBook(actionId: String, directoryUri: String): Uri =
+        api.downloadBook(actionId, directoryUri)
+
     suspend fun saveSmartAlbum(album: SmartAlbum): SmartAlbum =
         withContext(Dispatchers.IO) { api.saveSmartAlbum(album) }
 

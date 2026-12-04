@@ -18,6 +18,7 @@ import org.jsoup.Jsoup;
 
 import javax.annotation.Nullable;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.Period;
@@ -40,12 +41,14 @@ public class ActionService {
     private final SqlRepository<Habit> habitSqlRepository;
     private final SqlRepository<Recommend> recommendSqlRepository;
     private final LuceneSearchService searchService;
+    private final Vertx vertx;
 
     private final List<ActionInterceptor> saveInterceptors = List.of(new LinkInterceptor(), new RecordInterceptor(), new LinkLabelInterceptor());
 
     private final NoteService noteService;
 
     public ActionService(Vertx vertx, NoteService noteService) {
+        this.vertx = vertx;
         this.actionRecordSqlRepository = RepositoryUtil.getRepository(ActionRecord.class);
         this.commentSqlRepository = RepositoryUtil.getRepository(Comment.class);
         this.actionTypeSqlRepository = RepositoryUtil.getRepository(ActionType.class);
@@ -623,6 +626,37 @@ public class ActionService {
                 ).compose(f -> Future.succeededFuture(
                     new ActionRecord.RecordRet(a.record(), a.comments(), a.checklists(), f)
                 )));
+    }
+
+    public Future<Path> findBookDownloadPath(String actionId) {
+        return actionRecordSqlRepository.find(actionId).compose(action -> {
+            if (!Type.book.name().equals(action.type())) {
+                return Future.failedFuture("Action is not a book: " + actionId);
+            }
+            Path path;
+            try {
+                path = Path.of(parseBookPath(action.remark()));
+            } catch (RuntimeException error) {
+                return Future.failedFuture(new IOException("Book record has no valid path: " + actionId, error));
+            }
+            return vertx.fileSystem().props(path.toString()).compose(properties -> {
+                if (!properties.isRegularFile()) {
+                    return Future.failedFuture("Book path is not a file: " + actionId);
+                }
+                return Future.succeededFuture(path);
+            });
+        });
+    }
+
+    static String parseBookPath(String remark) {
+        if (remark == null) throw new IllegalArgumentException("Book path is missing");
+        return Arrays.stream(remark.split(";"))
+            .map(String::trim)
+            .filter(part -> part.startsWith("path:"))
+            .map(part -> part.substring("path:".length()).trim())
+            .filter(StringUtils::isNotBlank)
+            .findFirst()
+            .orElseThrow(() -> new IllegalArgumentException("Book path is missing"));
     }
 
     public Future<List<Recommend>> findRecommendations() {

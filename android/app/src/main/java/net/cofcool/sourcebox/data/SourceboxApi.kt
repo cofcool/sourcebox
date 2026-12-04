@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
+import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -32,6 +33,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
 import java.io.IOException
 import java.net.URI
+import java.net.URLDecoder
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.Base64
@@ -884,6 +886,80 @@ class SourceboxApi(context: Context) {
 
     fun photoThumbnailUrl(photoId: String): String =
         "${baseUrl()}/photo/photos/${Uri.encode(photoId)}/thumbnail"
+
+    suspend fun downloadBook(actionId: String, directoryUri: String): Uri =
+        withContext(Dispatchers.IO) {
+            val base = baseUrl()
+            if (base.isBlank()) throw IOException("请先在设置中配置后端根地址")
+            val path = "/action/book/download/${Uri.encode(actionId)}"
+            val builder = Request.Builder()
+                .url("$base$path")
+                .header("Accept", "application/octet-stream")
+                .get()
+            val user = username()
+            if (user.isNotBlank()) {
+                builder.header("Authorization", Credentials.basic(user, password()))
+            }
+
+            client.newBuilder()
+                .readTimeout(30, TimeUnit.MINUTES)
+                .callTimeout(30, TimeUnit.MINUTES)
+                .build()
+                .newCall(builder.build())
+                .execute()
+                .use { response ->
+                    if (!response.isSuccessful) {
+                        val message = response.body.string()
+                        recordApiFailure("GET", path, response.code, message)
+                        throw IOException("下载书籍失败：HTTP ${response.code} ${message.take(300)}")
+                    }
+                    val body = response.body
+                    val fileName = downloadFileName(
+                        response.header("Content-Disposition"),
+                        "book-$actionId"
+                    )
+                    val mimeType = java.net.URLConnection.guessContentTypeFromName(fileName)
+                        ?: body.contentType()?.toString()
+                        ?: "application/octet-stream"
+                    val directory = DocumentFile.fromTreeUri(
+                        appContext,
+                        Uri.parse(directoryUri)
+                    ) ?: throw IOException("无效的书籍下载目录")
+                    if (!directory.isDirectory || !directory.canWrite()) {
+                        throw IOException("无法写入所选的书籍下载目录")
+                    }
+                    val destination = directory.createFile(mimeType, fileName)
+                        ?: throw IOException("无法在所选目录创建书籍文件")
+                    try {
+                        val output = appContext.contentResolver.openOutputStream(destination.uri, "w")
+                            ?: throw IOException("无法写入书籍文件")
+                        body.byteStream().use { input ->
+                            output.use(input::copyTo)
+                        }
+                        destination.uri
+                    } catch (error: Exception) {
+                        destination.delete()
+                        throw error
+                    }
+                }
+        }
+
+    private fun downloadFileName(contentDisposition: String?, fallback: String): String {
+        val encoded = Regex("""filename\*=UTF-8''([^;]+)""", RegexOption.IGNORE_CASE)
+            .find(contentDisposition.orEmpty())
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.let { URLDecoder.decode(it, Charsets.UTF_8.name()) }
+        val plain = Regex("""filename="?([^";]+)"?""", RegexOption.IGNORE_CASE)
+            .find(contentDisposition.orEmpty())
+            ?.groupValues
+            ?.getOrNull(1)
+        return (encoded ?: plain ?: fallback)
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .takeIf(String::isNotBlank)
+            ?: fallback
+    }
 
     suspend fun downloadPhoto(
         context: Context,

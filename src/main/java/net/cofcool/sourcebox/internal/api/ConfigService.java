@@ -20,7 +20,7 @@ import net.cofcool.sourcebox.util.VertxUtils.JDBCPoolConfig;
 @CustomLog
 public class ConfigService {
 
-    static final int DB_VERSION = 10;
+    static final int DB_VERSION = 11;
 
     private static final class ServiceHolder {
         private static final ConfigService SERVICE = new ConfigService();
@@ -97,6 +97,10 @@ public class ConfigService {
             "UPDATE note SET update_time = date WHERE update_time IS NULL"
         ));
 
+        migrationSteps.put(11, List.of(
+            "ALTER TABLE recommend ADD COLUMN deleted BOOLEAN DEFAULT FALSE NOT NULL"
+        ));
+
         try (Connection conn = DriverManager.getConnection(config.getUrl());
             Statement stmt = conn.createStatement()
         ) {
@@ -116,11 +120,19 @@ public class ConfigService {
                 }
             }
 
-            if (currentVersion == 0) {
+            boolean missingVersion = currentVersion == 0;
+            if (missingVersion) {
                 currentVersion = DB_VERSION;
             }
 
             boolean flag = false;
+            if (missingVersion && hasRecommendDeletedColumn(conn)) {
+                currentVersion = DB_VERSION;
+            } else if (missingVersion && hasRecommendTable(conn)) {
+                stmt.executeUpdate("ALTER TABLE recommend ADD COLUMN deleted BOOLEAN DEFAULT FALSE NOT NULL");
+                updateDBVersion(stmt, DB_VERSION);
+                flag = true;
+            }
             for (Map.Entry<Integer, List<String>> entry : migrationSteps.entrySet()) {
                 Integer targetVersion = entry.getKey();
                 if (targetVersion > currentVersion) {
@@ -142,6 +154,18 @@ public class ConfigService {
             if (flag) {
                 log.info("migrate ok, current version is " + currentVersion);
             }
+        }
+    }
+
+    private static boolean hasRecommendTable(Connection conn) throws SQLException {
+        try (ResultSet tables = conn.getMetaData().getTables(null, null, "RECOMMEND", new String[]{"TABLE"})) {
+            return tables.next();
+        }
+    }
+
+    private static boolean hasRecommendDeletedColumn(Connection conn) throws SQLException {
+        try (ResultSet columns = conn.getMetaData().getColumns(null, null, "RECOMMEND", "DELETED")) {
+            return columns.next();
         }
     }
 

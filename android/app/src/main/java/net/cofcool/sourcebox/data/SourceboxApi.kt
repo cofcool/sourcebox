@@ -183,7 +183,8 @@ data class RecommendRecord(
     val dataId: String,
     val table: String,
     val createTime: String? = null,
-    val updateTime: String? = null
+    val updateTime: String? = null,
+    val deleted: Boolean = false
 )
 
 @Serializable

@@ -91,7 +91,8 @@ CREATE TABLE IF NOT EXISTS sourcebox_recommendations (
   data_id TEXT NOT NULL,
   table_name TEXT NOT NULL,
   create_time TEXT,
-  update_time TEXT
+  update_time TEXT,
+  deleted INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS sourcebox_photo_albums (
   id TEXT PRIMARY KEY NOT NULL,
@@ -253,5 +254,36 @@ CREATE INDEX IF NOT EXISTS idx_sourcebox_pending_order
 
 func (s *Store) migrateSourcebox() error {
 	_, err := s.db.Exec(sourceboxSchema)
+	if err != nil {
+		return err
+	}
+	rows, err := s.db.Query(`PRAGMA table_info(sourcebox_recommendations)`)
+	if err != nil {
+		return err
+	}
+	hasDeleted := false
+	for rows.Next() {
+		var cid, notNull, primaryKey int
+		var name, kind string
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &kind, &notNull, &defaultValue, &primaryKey); err != nil {
+			rows.Close()
+			return err
+		}
+		if name == "deleted" {
+			hasDeleted = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if !hasDeleted {
+		_, err = s.db.Exec(`ALTER TABLE sourcebox_recommendations
+ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0`)
+	}
 	return err
 }

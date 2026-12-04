@@ -249,7 +249,7 @@ func TestSourceboxSchemaIncludesAndroidModelFields(t *testing.T) {
 		"sourcebox_habits": {"id", "category", "action_id", "note", "unit", "freq_num", "freq_den",
 			"question", "target_value", "target_type", "create_time", "update_time"},
 		"sourcebox_action_types":    {"id", "name", "type", "create_time"},
-		"sourcebox_recommendations": {"id", "data_id", "table_name", "create_time", "update_time"},
+		"sourcebox_recommendations": {"id", "data_id", "table_name", "create_time", "update_time", "deleted"},
 		"sourcebox_photo_albums": {"id", "name", "type", "source_roots", "recursive", "cover_photo_id",
 			"status", "create_time", "update_time"},
 		"sourcebox_photos": {"id", "album_id", "file_name", "relative_path", "source_path", "mime_type",
@@ -310,6 +310,36 @@ func TestSourceboxSnapshotWithoutNotesPreservesLocalNotes(t *testing.T) {
 	}
 	if len(notes) != 1 || notes[0].ID != "local-note" {
 		t.Fatalf("unsynced notes were removed: %+v", notes)
+	}
+}
+
+func TestDeletedRecommendationIsStoredButNotCountedAsActive(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.SaveSourceboxSnapshot(SourceboxSnapshot{
+		Recommendations: []SourceboxRecommendation{{
+			ID: "recommend-deleted", DataID: "action-1", Table: "action_record", Deleted: true,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	counts, err := s.SourceboxCounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts.Recommendations != 0 {
+		t.Fatalf("deleted recommendations should not count as active: %d", counts.Recommendations)
+	}
+	var deleted int
+	if err := s.db.QueryRow(`SELECT deleted FROM sourcebox_recommendations WHERE id=?`,
+		"recommend-deleted").Scan(&deleted); err != nil {
+		t.Fatal(err)
+	}
+	if deleted != 1 {
+		t.Fatalf("deleted marker was not persisted: %d", deleted)
 	}
 }
 

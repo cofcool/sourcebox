@@ -157,7 +157,10 @@ class ActionExportDatabase(context: Context) :
     }
 
     fun recommendations(): List<RecommendRecord> {
-        val byAction = readRecommendations(readableDatabase).associateBy { it.dataId }.toMutableMap()
+        val byAction = readRecommendations(readableDatabase)
+            .filterNot { it.deleted }
+            .associateBy { it.dataId }
+            .toMutableMap()
         pendingChanges().filter { it.entity == ENTITY_RECOMMENDATION }.forEach { change ->
             byAction.remove(change.entityId)
             if (change.operation == OP_SAVE) {
@@ -985,7 +988,10 @@ class ActionExportDatabase(context: Context) :
                         savedRecommendation ?: change.recommendation
                         ?: throw IOException("推荐记录缺少数据：${change.entityId}")
                     )
-                    OP_DELETE -> delete(TABLE_RECOMMENDATIONS, "data_id = ?", arrayOf(change.entityId))
+                    OP_DELETE -> {
+                        val values = ContentValues().apply { put("deleted", 1) }
+                        update(TABLE_RECOMMENDATIONS, values, "data_id = ?", arrayOf(change.entityId))
+                    }
                 }
                 else -> throw IOException("未知的待同步数据类型：${change.entity}")
             }
@@ -1559,6 +1565,7 @@ class ActionExportDatabase(context: Context) :
             put("table_name", recommendation.table)
             put("create_time", recommendation.createTime)
             put("update_time", recommendation.updateTime)
+            put("deleted", recommendation.deleted)
         }
         upsert(db, TABLE_RECOMMENDATIONS, values)
     }
@@ -1791,6 +1798,7 @@ class ActionExportDatabase(context: Context) :
         put("table_name", recommendation.table)
         put("create_time", recommendation.createTime)
         put("update_time", recommendation.updateTime)
+        put("deleted", recommendation.deleted)
     }
 
     private fun <T> readRows(
@@ -1918,7 +1926,8 @@ class ActionExportDatabase(context: Context) :
         dataId = string("data_id"),
         table = string("table_name"),
         createTime = nullableString("create_time"),
-        updateTime = nullableString("update_time")
+        updateTime = nullableString("update_time"),
+        deleted = int("deleted") != 0
     )
 
     private fun Cursor.note() = NoteRecord(
@@ -2128,7 +2137,8 @@ class ActionExportDatabase(context: Context) :
                 data_id TEXT NOT NULL,
                 table_name TEXT NOT NULL,
                 create_time DATETIME,
-                update_time DATETIME
+                update_time DATETIME,
+                deleted INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -2377,7 +2387,8 @@ class ActionExportDatabase(context: Context) :
                 data_id TEXT NOT NULL,
                 table_name TEXT NOT NULL,
                 create_time DATETIME,
-                update_time DATETIME
+                update_time DATETIME,
+                deleted INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -2497,7 +2508,7 @@ class ActionExportDatabase(context: Context) :
         """.trimIndent()
 
         private const val DATABASE_NAME = "sourcebox-local.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
         private const val TABLE_ACTIONS = "action_records"
         private const val TABLE_COMMENTS = "action_comments"
         private const val TABLE_CHECKLISTS = "action_checklists"

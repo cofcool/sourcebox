@@ -343,7 +343,7 @@ func TestDecodeRecommendationsAcceptsSingleAndWrappedObjects(t *testing.T) {
 		body string
 		want int
 	}{
-		{name: "single record", body: `{"id":"r1","data_id":"a1","table_name":"action"}`, want: 1},
+		{name: "single record", body: `{"id":"r1","data_id":"a1","table_name":"action","deleted":true}`, want: 1},
 		{name: "data envelope", body: `{"data":{"items":[{"id":"r1","dataId":"a1","table":"action"}]}}`, want: 1},
 	}
 	for _, test := range tests {
@@ -358,6 +358,9 @@ func TestDecodeRecommendationsAcceptsSingleAndWrappedObjects(t *testing.T) {
 			if recommendations[0].ID != "r1" || recommendations[0].DataID != "a1" ||
 				recommendations[0].Table != "action" {
 				t.Fatalf("unexpected recommendation: %+v", recommendations[0])
+			}
+			if test.name == "single record" && !recommendations[0].Deleted {
+				t.Fatal("deleted marker was not decoded")
 			}
 		})
 	}

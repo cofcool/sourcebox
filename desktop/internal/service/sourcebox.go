@@ -305,6 +305,11 @@ func decodeRecommendation(data []byte) (store.SourceboxRecommendation, error) {
 			return store.SourceboxRecommendation{}, fmt.Errorf("invalid update_time: %w", err)
 		}
 	}
+	if raw, ok := fields["deleted"]; ok {
+		if err := json.Unmarshal(raw, &recommendation.Deleted); err != nil {
+			return store.SourceboxRecommendation{}, fmt.Errorf("invalid deleted: %w", err)
+		}
+	}
 	return recommendation, nil
 }
 

@@ -104,6 +104,7 @@ type SourceboxRecommendation struct {
 	Table      string  `json:"table"`
 	CreateTime *string `json:"createTime"`
 	UpdateTime *string `json:"updateTime"`
+	Deleted    bool    `json:"deleted"`
 }
 
 type SourceboxPhotoAlbum struct {
@@ -319,12 +320,12 @@ remark=excluded.remark,frequency=excluded.frequency,create_time=excluded.create_
 		}
 	}
 	for _, recommendation := range snapshot.Recommendations {
-		if _, err := tx.Exec(`INSERT INTO sourcebox_recommendations(id,data_id,table_name,create_time,update_time)
-VALUES(?,?,?,?,?)
+		if _, err := tx.Exec(`INSERT INTO sourcebox_recommendations(id,data_id,table_name,create_time,update_time,deleted)
+VALUES(?,?,?,?,?,?)
 ON CONFLICT(id) DO UPDATE SET data_id=excluded.data_id,table_name=excluded.table_name,
-create_time=excluded.create_time,update_time=excluded.update_time`,
+create_time=excluded.create_time,update_time=excluded.update_time,deleted=excluded.deleted`,
 			recommendation.ID, recommendation.DataID, recommendation.Table,
-			recommendation.CreateTime, recommendation.UpdateTime); err != nil {
+			recommendation.CreateTime, recommendation.UpdateTime, recommendation.Deleted); err != nil {
 			return err
 		}
 	}
@@ -541,7 +542,7 @@ func (s *Store) SourceboxCounts() (SourceboxCounts, error) {
 		{"SELECT COUNT(*) FROM sourcebox_action_comments", &counts.Comments},
 		{"SELECT COUNT(*) FROM sourcebox_checklists", &counts.Checklists},
 		{"SELECT COUNT(*) FROM sourcebox_action_types", &counts.ActionTypes},
-		{"SELECT COUNT(*) FROM sourcebox_recommendations", &counts.Recommendations},
+		{"SELECT COUNT(*) FROM sourcebox_recommendations WHERE deleted = 0", &counts.Recommendations},
 		{"SELECT COUNT(*) FROM sourcebox_photo_albums", &counts.PhotoAlbums},
 		{"SELECT COUNT(*) FROM sourcebox_photos", &counts.Photos},
 		{"SELECT COUNT(*) FROM sourcebox_smart_albums", &counts.SmartAlbums},

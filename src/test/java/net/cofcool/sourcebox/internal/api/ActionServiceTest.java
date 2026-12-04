@@ -16,6 +16,7 @@ import net.cofcool.sourcebox.internal.api.entity.CheckList;
 import net.cofcool.sourcebox.internal.api.entity.Comment;
 import net.cofcool.sourcebox.internal.api.entity.Habit;
 import net.cofcool.sourcebox.internal.api.entity.Note;
+import net.cofcool.sourcebox.internal.api.entity.Recommend;
 import net.cofcool.sourcebox.internal.api.entity.RefType;
 import net.cofcool.sourcebox.logging.LoggerFactory;
 import net.cofcool.sourcebox.util.RepositoryUtil;
@@ -124,20 +125,41 @@ class ActionServiceTest extends BaseTest {
                     return actionService.findRecommendations();
                 })
                 .compose(recommendations -> {
-                    Assertions.assertEquals(
-                        1,
-                        recommendations.stream()
-                            .filter(recommend -> defaultRecord.id().equals(recommend.dataId()))
-                            .count()
-                    );
+                    var records = recommendations.stream()
+                        .filter(recommend -> defaultRecord.id().equals(recommend.dataId()))
+                        .toList();
+                    Assertions.assertEquals(1, records.size());
+                    Assertions.assertFalse(records.getFirst().deleted());
                     return actionService.cancelRecommendation(defaultRecord.id());
                 })
                 .compose(ignored -> actionService.cancelRecommendation(defaultRecord.id()))
                 .compose(ignored -> actionService.findRecommendations())
+                .compose(recommendations -> {
+                    Recommend deleted = recommendations.stream()
+                        .filter(recommend -> defaultRecord.id().equals(recommend.dataId()))
+                        .findFirst()
+                        .orElseThrow();
+                    Assertions.assertTrue(deleted.deleted());
+                    return actionService.findRecommendationsUpdatedSince(deleted.updateTime().minusSeconds(1))
+                        .compose(changed -> {
+                            Assertions.assertTrue(changed.stream().anyMatch(recommend ->
+                                recommend.id().equals(deleted.id()) && recommend.deleted()
+                            ));
+                            return actionService.recommend(defaultRecord.id());
+                        })
+                        .compose(restored -> {
+                            Assertions.assertEquals(deleted.id(), restored.id());
+                            Assertions.assertFalse(restored.deleted());
+                            return actionService.cancelRecommendation(defaultRecord.id());
+                        })
+                        .compose(ignored -> actionService.findRecommendations());
+                })
                 .onSuccess(recommendations -> testContext.verify(() -> {
-                    Assertions.assertTrue(
-                        recommendations.stream().noneMatch(recommend -> defaultRecord.id().equals(recommend.dataId()))
-                    );
+                    var records = recommendations.stream()
+                        .filter(recommend -> defaultRecord.id().equals(recommend.dataId()))
+                        .toList();
+                    Assertions.assertEquals(1, records.size());
+                    Assertions.assertTrue(records.getFirst().deleted());
                     testContext.completeNow();
                 }))
             )

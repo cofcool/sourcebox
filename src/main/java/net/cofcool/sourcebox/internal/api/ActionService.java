@@ -641,15 +641,30 @@ public class ActionService {
                 !Objects.equals(action.type(), Type.record.name())) {
                 return Future.failedFuture("Only todos and records can be recommended");
             }
-            Recommend condition = Recommend.builder()
-                .dataId(actionId)
-                .table("action_record")
-                .build();
-            return recommendSqlRepository.find(condition).compose(existing -> {
-                if (!existing.isEmpty()) {
-                    return Future.succeededFuture(existing.getFirst());
+            return recommendSqlRepository.find(
+                QueryBuilder.builder().select().from(Recommend.class)
+                    .and("data_id=?", actionId)
+                    .and("table_name=?", "action_record")
+            ).compose(existing -> {
+                var active = existing.stream().filter(recommend -> !recommend.deleted()).findFirst();
+                if (active.isPresent()) {
+                    return Future.succeededFuture(active.get());
                 }
                 LocalDateTime now = LocalDateTime.now();
+                var deleted = existing.stream().findFirst();
+                if (deleted.isPresent()) {
+                    Recommend previous = deleted.get();
+                    return recommendSqlRepository.save(
+                        Recommend.builder()
+                            .id(previous.id())
+                            .dataId(previous.dataId())
+                            .table(previous.table())
+                            .createTime(previous.createTime())
+                            .updateTime(now)
+                            .deleted(false)
+                            .build()
+                    );
+                }
                 return recommendSqlRepository.save(
                     Recommend.builder()
                         .id(Utils.generateShortUUID())
@@ -657,6 +672,7 @@ public class ActionService {
                         .table("action_record")
                         .createTime(now)
                         .updateTime(now)
+                        .deleted(false)
                         .build()
                 );
             });
@@ -664,14 +680,28 @@ public class ActionService {
     }
 
     public Future<Void> cancelRecommendation(String actionId) {
-        Recommend condition = Recommend.builder()
-            .dataId(actionId)
-            .table("action_record")
-            .build();
-        return recommendSqlRepository.find(condition)
-            .compose(existing -> Future.all(
-                existing.stream().map(recommend -> recommendSqlRepository.delete(recommend.id())).toList()
-            ).mapEmpty());
+        return recommendSqlRepository.find(
+                QueryBuilder.builder().select().from(Recommend.class)
+                    .and("data_id=?", actionId)
+                    .and("table_name=?", "action_record")
+            )
+            .compose(existing -> {
+                LocalDateTime now = LocalDateTime.now();
+                return Future.all(existing.stream()
+                    .filter(recommend -> !recommend.deleted())
+                    .map(recommend -> recommendSqlRepository.save(
+                        Recommend.builder()
+                            .id(recommend.id())
+                            .dataId(recommend.dataId())
+                            .table(recommend.table())
+                            .createTime(recommend.createTime())
+                            .updateTime(now)
+                            .deleted(true)
+                            .build()
+                    ))
+                    .toList()
+                ).mapEmpty();
+            });
     }
 
     public Future<Map<String, Object>> findAllType() {

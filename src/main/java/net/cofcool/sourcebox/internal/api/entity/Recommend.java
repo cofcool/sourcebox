@@ -23,7 +23,9 @@ public record Recommend(
     LocalDateTime createTime,
     @Column(name = "update_time", type = JDBCType.TIMESTAMP)
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
-    LocalDateTime updateTime
+    LocalDateTime updateTime,
+    @Column(name = "deleted", type = JDBCType.BOOLEAN)
+    boolean deleted
 ) {
 
 }

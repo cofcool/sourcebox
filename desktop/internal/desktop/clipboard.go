@@ -55,6 +55,9 @@ func (m *ClipboardManager) Start(
 	if trayErr == nil {
 		m.tray = tray
 	}
+	if err := m.reload(); err != nil {
+		return err
+	}
 	m.stopWatch = mygo.Clipboard.OnChanged(m.captureCurrent)
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		if m.stopWatch != nil {
@@ -74,6 +77,13 @@ func (m *ClipboardManager) Reload() error {
 
 func (m *ClipboardManager) UpdateEntry(id, content string) error {
 	if _, err := m.services.UpdateClipboardEntry(id, content); err != nil {
+		return err
+	}
+	return m.reload()
+}
+
+func (m *ClipboardManager) DeleteEntry(id string) error {
+	if err := m.services.DeleteClipboardEntry(id); err != nil {
 		return err
 	}
 	return m.reload()

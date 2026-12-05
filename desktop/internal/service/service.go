@@ -50,6 +50,9 @@ func (s *Services) ListClipboardEntries() ([]store.ClipboardEntry, error) {
 func (s *Services) UpdateClipboardEntry(id, content string) (store.ClipboardEntry, error) {
 	return s.store.UpdateClipboardEntry(id, content)
 }
+func (s *Services) DeleteClipboardEntry(id string) error {
+	return s.store.DeleteClipboardEntry(id)
+}
 func (s *Services) ClearClipboardHistory() error { return s.store.ClearClipboardHistory() }
 
 func (s *Services) SetBackend(baseURL, token string) error {

@@ -78,3 +78,26 @@ func TestUpdateClipboardEntryChangesContentIDAndClearRemovesHistory(t *testing.T
 		t.Fatalf("clipboard entries after clear = %+v, error = %v", entries, err)
 	}
 }
+
+func TestDeleteClipboardEntry(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	entry, err := s.SaveClipboardContent("remove me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteClipboardEntry(entry.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteClipboardEntry(entry.ID); err == nil {
+		t.Fatal("expected deleting a missing clipboard entry to fail")
+	}
+	entries, err := s.ListClipboardEntries()
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("entries after deleting item = %+v, error = %v", entries, err)
+	}
+}

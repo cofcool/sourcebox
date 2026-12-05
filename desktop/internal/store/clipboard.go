@@ -111,6 +111,21 @@ WHERE id NOT IN (SELECT id FROM clipboard_entries ORDER BY copied_at DESC,id DES
 	return entry, nil
 }
 
+func (s *Store) DeleteClipboardEntry(id string) error {
+	result, err := s.db.Exec(`DELETE FROM clipboard_entries WHERE id=?`, id)
+	if err != nil {
+		return fmt.Errorf("delete clipboard entry: %w", err)
+	}
+	deleted, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("check deleted clipboard entry: %w", err)
+	}
+	if deleted == 0 {
+		return errors.New("clipboard entry not found")
+	}
+	return nil
+}
+
 func (s *Store) ClearClipboardHistory() error {
 	if _, err := s.db.Exec(`DELETE FROM clipboard_entries`); err != nil {
 		return fmt.Errorf("clear clipboard history: %w", err)

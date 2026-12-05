@@ -3,9 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -24,14 +22,6 @@ type CLIToolArgument struct {
 type CLITool struct {
 	ID        string
 	Arguments []CLIToolArgument
-}
-
-type CLIToolRunResult struct {
-	Command    string
-	ExitCode   int
-	Stdout     string
-	Stderr     string
-	DurationMS int64
 }
 
 var knownCLIToolIDs = []string{
@@ -88,139 +78,20 @@ func isKnownCLITool(toolID string) bool {
 	return false
 }
 
-func (s *Services) RunCLITool(
-	ctx context.Context,
-	tool CLITool,
-	values map[string]string,
-	onOutput func(stream, chunk string),
-) (CLIToolRunResult, error) {
-	return runCLITool(ctx, sourceboxCLIExecutable, tool, values, onOutput)
-}
-
-func runCLITool(
-	ctx context.Context,
-	executable string,
-	tool CLITool,
-	values map[string]string,
-	onOutput func(stream, chunk string),
-) (CLIToolRunResult, error) {
+func (s *Services) CLIToolCommand(tool CLITool, values map[string]string) ([]string, error) {
 	args, err := buildCLIToolArguments(tool, values)
 	if err != nil {
-		return CLIToolRunResult{}, err
+		return nil, err
 	}
-	path, err := exec.LookPath(executable)
-	if err != nil {
-		return CLIToolRunResult{}, fmt.Errorf("find Sourcebox CLI %q: %w", executable, err)
-	}
-	started := time.Now()
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	stdout, stderr, runErr := runInterruptibleCLIProcess(ctx, path, args, 512<<10, onOutput)
-	result := CLIToolRunResult{
-		Command:    commandPreview(executable, args),
-		ExitCode:   0,
-		Stdout:     stdout,
-		Stderr:     stderr,
-		DurationMS: time.Since(started).Milliseconds(),
-	}
-	if runErr != nil {
-		result.ExitCode = -1
-		var exitErr *exec.ExitError
-		if errors.As(runErr, &exitErr) {
-			result.ExitCode = exitErr.ExitCode()
-		}
-		if ctx.Err() != nil {
-			message := ctx.Err().Error()
-			result.Stderr = strings.TrimSpace(result.Stderr + "\n" + message)
-			if onOutput != nil {
-				onOutput("stderr", message+"\n")
-			}
-		} else if result.Stderr == "" {
-			result.Stderr = runErr.Error()
-		}
-	}
-	return result, nil
-}
-
-func runInterruptibleCLIProcess(
-	ctx context.Context,
-	executable string,
-	args []string,
-	maxOutput int,
-	onOutput func(stream, chunk string),
-) (string, string, error) {
-	command := exec.CommandContext(ctx, executable, args...)
-	command.Cancel = func() error {
-		if command.Process == nil {
-			return nil
-		}
-		return command.Process.Signal(os.Interrupt)
-	}
-	command.WaitDelay = 2 * time.Second
-	stdout := &cliOutputBuffer{
-		buffer:   cappedBuffer{max: maxOutput},
-		stream:   "stdout",
-		onOutput: onOutput,
-	}
-	stderr := &cliOutputBuffer{
-		buffer:   cappedBuffer{max: maxOutput},
-		stream:   "stderr",
-		onOutput: onOutput,
-	}
-	command.Stdout, command.Stderr = stdout, stderr
-	err := command.Run()
-	return stdout.String(), stderr.String(), err
-}
-
-type cliOutputBuffer struct {
-	buffer    cappedBuffer
-	stream    string
-	onOutput  func(stream, chunk string)
-	truncated bool
-}
-
-func (b *cliOutputBuffer) Write(p []byte) (int, error) {
-	original := len(p)
-	remaining := b.buffer.max - b.buffer.buf.Len()
-	if remaining <= 0 {
-		b.emitTruncationNotice()
-		return original, nil
-	}
-	if len(p) > remaining {
-		p = p[:remaining]
-	}
-	if _, err := b.buffer.buf.Write(p); err != nil {
-		return 0, err
-	}
-	if b.onOutput != nil && len(p) > 0 {
-		b.onOutput(b.stream, string(p))
-	}
-	if b.buffer.buf.Len() >= b.buffer.max {
-		b.emitTruncationNotice()
-	}
-	return original, nil
-}
-
-func (b *cliOutputBuffer) emitTruncationNotice() {
-	if b.truncated {
-		return
-	}
-	b.truncated = true
-	if b.onOutput != nil {
-		b.onOutput(b.stream, "\n[output truncated]\n")
-	}
-}
-
-func (b *cliOutputBuffer) String() string {
-	return b.buffer.String()
+	return append([]string{sourceboxCLIExecutable}, args...), nil
 }
 
 func (s *Services) CLIToolCommandPreview(tool CLITool, values map[string]string) (string, error) {
-	args, err := buildCLIToolArguments(tool, values)
+	command, err := s.CLIToolCommand(tool, values)
 	if err != nil {
 		return "", err
 	}
-	return commandPreview(sourceboxCLIExecutable, args), nil
+	return commandPreview(command[0], command[1:]), nil
 }
 
 func buildCLIToolArguments(tool CLITool, values map[string]string) ([]string, error) {

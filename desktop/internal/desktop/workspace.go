@@ -1,14 +1,16 @@
 package desktop
 
 import (
-	"context"
 	"fmt"
+	"log"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"github.com/example/thesourcebox-desktop/internal/app"
 	"github.com/example/thesourcebox-desktop/internal/service"
@@ -42,7 +44,9 @@ type Workspace struct {
 	cliToolValues           map[string]map[string]*string
 	cliToolOutput           string
 	cliToolRunning          bool
-	cliToolCancel           context.CancelFunc
+	cliToolRunID            uint64
+	cliToolTerminalID       string
+	cliTerminal             *terminal.Terminal
 	clipboardManager        *ClipboardManager
 	clipboardEntries        []store.ClipboardEntry
 	clipboardList           ui.ListState
@@ -160,6 +164,13 @@ func (w *Workspace) SetMainWindow(window *mygo.Window) {
 	w.mainWindow = window
 	w.windowTitle = w.pageTitle()
 	window.SetTitle(w.windowTitle)
+	window.OnClosed(func() {
+		if w.cliTerminal != nil {
+			if err := w.cliTerminal.Close(); err != nil {
+				log.Printf("close embedded CLI terminal: %v", err)
+			}
+		}
+	})
 }
 
 func (w *Workspace) SetClipboardManager(manager *ClipboardManager) {
@@ -771,6 +782,9 @@ func (w *Workspace) clipboardPage(c *ui.Context) {
 					w.clipboardEditContent = entry.Content
 					w.clipboardEditOpen = true
 				}
+				if ui.Button(c, "删除").Clicked() {
+					w.deleteClipboardEntry(entry.ID)
+				}
 			})
 			if row.RowDoubleClicked() {
 				w.copyClipboardEntry(entry.Content)
@@ -822,6 +836,28 @@ func (w *Workspace) saveClipboardEdit() {
 	}
 	w.clipboardEditOpen = false
 	w.message = "剪贴板内容已更新。"
+}
+
+func (w *Workspace) deleteClipboardEntry(id string) {
+	var err error
+	if w.clipboardManager != nil {
+		err = w.clipboardManager.DeleteEntry(id)
+	} else {
+		err = w.services.DeleteClipboardEntry(id)
+		if err == nil {
+			entries, listErr := w.services.ListClipboardEntries()
+			if listErr != nil {
+				err = listErr
+			} else {
+				w.SetClipboardEntries(entries)
+			}
+		}
+	}
+	if err != nil {
+		w.message = "删除剪贴板条目失败：" + err.Error()
+		return
+	}
+	w.message = "剪贴板条目已删除。"
 }
 
 func (w *Workspace) clearClipboardHistory() {
@@ -937,7 +973,7 @@ func (w *Workspace) cliToolPage(c *ui.Context, id string) {
 			})
 		}
 	})
-	w.panel(c, "执行", "按参数配置启动本机 sourcebox CLI。", func() {
+	w.panel(c, "执行", "使用内嵌终端运行本机 sourcebox CLI。", func() {
 		values := w.cliToolValuesFor(tool)
 		preview, err := w.services.CLIToolCommandPreview(tool, values)
 		if err != nil {
@@ -952,10 +988,13 @@ func (w *Workspace) cliToolPage(c *ui.Context, id string) {
 		} else if ui.PrimaryButton(c, "执行命令").Clicked() {
 			w.executeCLITool(tool)
 		}
+		if w.cliToolTerminalID == tool.ID && w.cliToolOutput != "" {
+			ui.Text(c, w.cliToolOutput).FontSize(12)
+		}
 	})
-	if w.cliToolOutput != "" {
-		w.panel(c, "执行结果日志", "", func() {
-			ui.TextArea(c, &w.cliToolOutput).ReadOnly(true).Height(220).FillWidth()
+	if w.cliTerminal != nil && w.cliToolTerminalID == tool.ID {
+		w.panel(c, "执行终端", "", func() {
+			terminal.View(c, w.cliTerminal).FillWidth().Height(340)
 		})
 	}
 }
@@ -1019,40 +1058,61 @@ func (w *Workspace) executeCLITool(tool service.CLITool) {
 		return
 	}
 	values := w.cliToolValuesFor(tool)
+	command, err := w.services.CLIToolCommand(tool, values)
+	if err != nil {
+		w.cliToolTerminalID = tool.ID
+		w.cliToolOutput = "执行失败：" + err.Error()
+		return
+	}
+	workingDir, err := os.Getwd()
+	if err != nil {
+		w.cliToolTerminalID = tool.ID
+		w.cliToolOutput = "获取命令工作目录失败：" + err.Error()
+		return
+	}
 	commandPreview, previewErr := w.services.CLIToolCommandPreview(tool, values)
 	if previewErr != nil {
 		commandPreview = "sourcebox --tool=" + tool.ID
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	w.cliToolCancel = cancel
+	if w.cliTerminal != nil {
+		if err := w.cliTerminal.Close(); err != nil {
+			w.cliToolTerminalID = tool.ID
+			w.cliToolOutput = "关闭上次执行终端失败：" + err.Error()
+			return
+		}
+		w.cliTerminal = nil
+	}
+	w.cliToolRunID++
+	runID := w.cliToolRunID
+	w.cliToolTerminalID = tool.ID
 	w.cliToolRunning = true
-	w.cliToolOutput = fmt.Sprintf("命令：%s\n", commandPreview)
-	go func() {
-		result, err := w.services.RunCLITool(ctx, tool, values, func(stream, chunk string) {
+	w.cliToolOutput = "命令：" + commandPreview + "（运行中）"
+	term, err := terminal.New(terminal.Options{
+		Command: command,
+		Dir:     workingDir,
+		OnExit: func(code int) {
 			window.Update(func() {
-				if stream == "stderr" {
-					chunk = "[stderr] " + chunk
+				if w.cliToolRunID != runID {
+					return
 				}
-				w.cliToolOutput += chunk
+				w.cliToolRunning = false
+				w.cliToolOutput = fmt.Sprintf("命令：%s（退出码：%d）", commandPreview, code)
 			})
-		})
+		},
+	})
+	if err != nil {
 		window.Update(func() {
 			w.cliToolRunning = false
-			w.cliToolCancel = nil
-			if err != nil {
-				w.cliToolOutput += "\n\n执行失败：" + err.Error()
-				return
-			}
-			w.cliToolOutput += fmt.Sprintf(
-				"\n\n退出码：%d\n用时：%d ms", result.ExitCode, result.DurationMS,
-			)
+			w.cliToolOutput = "创建终端失败：" + err.Error()
 		})
-	}()
+		return
+	}
+	w.cliTerminal = term
 }
 
 func (w *Workspace) stopCLITool() {
-	if w.cliToolCancel != nil {
-		w.cliToolCancel()
+	if w.cliTerminal != nil {
+		w.cliTerminal.Send([]byte{3})
 	}
 }
 

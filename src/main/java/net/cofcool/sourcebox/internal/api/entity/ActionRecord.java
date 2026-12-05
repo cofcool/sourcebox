@@ -75,8 +75,7 @@ public record ActionRecord(
         String state, LocalDateTime start, LocalDateTime end, Integer duration, Integer rating,
         List<String> comments, String labels, String refs, String remark, LocalDateTime createTime,
         LocalDateTime updateTime) {
-        this.id = StringUtils.isBlank(id) && !StringUtils.isBlank(name) && !StringUtils.isBlank(type) ?
-            Utils.generateShortUUID() : id;
+        this.id = StringUtils.isBlank(id) ? Utils.generateShortUUID() : id;
         this.name = name;
         this.icon = icon;
         this.index = index;

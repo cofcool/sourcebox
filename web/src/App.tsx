@@ -5,6 +5,7 @@ import {
   BookOpen,
   Check,
   Clipboard,
+  Download,
   ExternalLink,
   FileText,
   Flame,
@@ -74,13 +75,6 @@ function readStoredJson<T>(key: string, fallback: T): T {
   } catch {
     return fallback;
   }
-}
-
-function generateId() {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return crypto.randomUUID();
-  }
-  return `id-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
 function Sidebar({ tools, collapsed, mobile, onNavigate }: {
@@ -185,7 +179,7 @@ function NavigationPage() {
           {filteredLinks.map((link) => {
             const href = navigationHref(link);
             return href ? (
-              <a className="navigation-card" href={href} target="_blank" rel="noopener noreferrer" key={link.id}>
+              <a className="navigation-card" href={href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" key={link.id}>
                 <span className="navigation-card-icon"><ExternalLink size={14} /></span>
                 <strong>{link.name}</strong>
               </a>
@@ -938,6 +932,11 @@ function BookRecordPage() {
               <span>{book.labels ? `.${book.labels.replace(/^\./, "")}` : "无后缀"}</span>
               <span>{book.state}</span>
             </div>
+            {book.remark?.split(";").some((part) => /^path:\s*\S/i.test(part.trim())) && (
+              <a className="book-download" href={api.bookDownloadUrl(book.id)}>
+                <Download size={15} />下载
+              </a>
+            )}
           </article>
         ))}
       </section>
@@ -1054,7 +1053,7 @@ function RecordBoard() {
     try {
       const now = formatRecordDateTime(new Date());
       await api.recordSave({
-        id: generateId().replace(/-/g, ""),
+        id: "",
         name,
         type: newType,
         category: newCategory || null,

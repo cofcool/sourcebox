@@ -426,6 +426,8 @@ export const api = {
     if (category) params.set("category", category);
     return request<ActionRecord[]>(`/action?${params.toString()}`);
   },
+  bookDownloadUrl: (id: string): string =>
+    `${baseUrl}/action/book/download/${encodeURIComponent(id)}`,
   timerRecord: async (record: {
     name: string;
     state: string;

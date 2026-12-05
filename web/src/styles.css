@@ -121,6 +121,8 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .book-category { flex-shrink: 0; padding: 4px 8px; border-radius: 999px; background: #edf3ee; color: #47634d; font-size: 11px; }
 .book-item p { margin: 0; color: #737983; font-size: 13px; overflow-wrap: anywhere; }
 .book-item-meta { display: flex; justify-content: space-between; gap: 12px; color: #9298a1; font-size: 11px; }
+.book-download { display: inline-flex; align-items: center; align-self: flex-start; gap: 6px; padding: 7px 10px; border-radius: 6px; background: #20242a; color: white; font-size: 12px; text-decoration: none; }
+.book-download:hover { background: #3a424c; }
 .book-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .book-pagination span { color: #737983; font-size: 13px; }
 .habit-page { display: flex; flex-direction: column; gap: 12px; }

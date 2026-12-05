@@ -302,6 +302,7 @@ private fun SourceboxApp(
     fun openActionSearch(type: String?) {
         actionSearchReturnPage = page
         actionSearchFixedType = type
+        vm.clearActionSearchResults()
         page = "action-search"
     }
 
@@ -2625,14 +2626,16 @@ private fun ActionSearchScreen(
         endTo.isNotBlank() ||
         query.isNotBlank() ||
         (fixedType == null && typeFilter.isNotBlank())
+    var hadSearchCriteria by remember(fixedType) { mutableStateOf(hasSearchCriteria) }
 
     LaunchedEffect(selectedType) {
         vm.refreshActionSearchOptions(selectedType)
     }
     LaunchedEffect(fixedType, hasSearchCriteria) {
-        if (!hasSearchCriteria) {
+        if (hadSearchCriteria && !hasSearchCriteria) {
             vm.clearActionSearchResults()
         }
+        hadSearchCriteria = hasSearchCriteria
     }
 
     fun submitSearch(

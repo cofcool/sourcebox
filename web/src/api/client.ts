@@ -45,8 +45,8 @@ export interface CommandRecord {
 
 export interface TimerStatistics {
   day: string;
-  cnt: number;
-  total: number;
+  workMinutes: number;
+  breakMinutes: number;
 }
 
 export interface ActionRecord {
@@ -428,22 +428,8 @@ export const api = {
   },
   bookDownloadUrl: (id: string): string =>
     `${baseUrl}/action/book/download/${encodeURIComponent(id)}`,
-  timerRecord: async (record: {
-    name: string;
-    state: string;
-    type: string;
-    remark: string;
-    start: string;
-    end: string;
-    duration: number;
-  }): Promise<TodoRecord> => {
-    return request<TodoRecord>("/action", {
-      method: "POST",
-      body: JSON.stringify(record),
-    });
-  },
   timerStatistics: async (): Promise<TimerStatistics[]> => {
-    return request<TimerStatistics[]>("/action/statistics/day/timer");
+    return request<TimerStatistics[]>("/action/statistics/timer");
   },
   recordList: async (query = "", page = 1, size = 10): Promise<ActionRecord[]> => {
     if (query.trim()) {

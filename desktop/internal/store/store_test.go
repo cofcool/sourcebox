@@ -43,6 +43,9 @@ func TestClearDatabasePreservesApplicationSettingsAndBuiltins(t *testing.T) {
 	if err := s.AddHistory(History{CommandID: "custom.test", Command: "Custom"}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.SaveClipboardContent("local clipboard"); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.SaveSourceboxSnapshot(SourceboxSnapshot{
 		Actions: []SourceboxExport{{
 			Record: SourceboxAction{ID: "action-1", Name: "Book", Type: "book", State: "todo"},
@@ -86,6 +89,10 @@ func TestClearDatabasePreservesApplicationSettingsAndBuiltins(t *testing.T) {
 	}
 	if counts.Actions != 0 || counts.Notes != 0 {
 		t.Fatalf("Sourcebox counts after clear = %+v", counts)
+	}
+	clipboardEntries, err := s.ListClipboardEntries()
+	if err != nil || len(clipboardEntries) != 0 {
+		t.Fatalf("clipboard entries after database clear = %+v, error = %v", clipboardEntries, err)
 	}
 	pending, err := s.SourceboxPendingChanges()
 	if err != nil || len(pending) != 0 {

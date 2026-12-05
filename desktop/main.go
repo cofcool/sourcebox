@@ -25,6 +25,7 @@ func main() {
 
 	services := service.New(db)
 	workspace := desktop.NewWorkspace(services)
+	clipboardManager := desktop.NewClipboardManager(services)
 	mygo.App.WhenReady(func() {
 		window := mygo.NewWindow(mygo.WindowOptions{
 			Title:     "今日",
@@ -36,6 +37,12 @@ func main() {
 			Content:   ui.View(workspace.View),
 		})
 		workspace.SetMainWindow(window)
+		workspace.SetClipboardManager(clipboardManager)
+		if err := clipboardManager.Start(window, workspace.SetClipboardEntries, func(err error) {
+			workspace.SetMessage("剪贴板管理失败：" + err.Error())
+		}); err != nil {
+			log.Printf("start clipboard manager: %v", err)
+		}
 
 		desktop.RegisterSystemIntegration()
 	})

@@ -43,6 +43,13 @@ type Workspace struct {
 	cliToolOutput           string
 	cliToolRunning          bool
 	cliToolCancel           context.CancelFunc
+	clipboardManager        *ClipboardManager
+	clipboardEntries        []store.ClipboardEntry
+	clipboardList           ui.ListState
+	clipboardEditOpen       bool
+	clipboardEditID         string
+	clipboardEditContent    string
+	clipboardClearOpen      bool
 	actions                 []store.SourceboxActionSummary
 	records                 []store.SourceboxActionSummary
 	books                   []store.SourceboxActionSummary
@@ -155,6 +162,18 @@ func (w *Workspace) SetMainWindow(window *mygo.Window) {
 	window.SetTitle(w.windowTitle)
 }
 
+func (w *Workspace) SetClipboardManager(manager *ClipboardManager) {
+	w.clipboardManager = manager
+}
+
+func (w *Workspace) SetClipboardEntries(entries []store.ClipboardEntry) {
+	w.clipboardEntries = entries
+}
+
+func (w *Workspace) SetMessage(message string) {
+	w.message = message
+}
+
 func (w *Workspace) View(c *ui.Context) {
 	title := w.pageTitle()
 	if w.mainWindow != nil && title != w.windowTitle {
@@ -172,6 +191,7 @@ func (w *Workspace) View(c *ui.Context) {
 				ui.SidebarItem(c, "books", nil, "书籍")
 				ui.SidebarItem(c, "photos", nil, "照片")
 				ui.SidebarItem(c, "server-tools", nil, "服务端工具")
+				ui.SidebarItem(c, "clipboard", nil, "剪贴板")
 			})
 			ui.SidebarSection(c, "命令行工具", nil, func() {
 				for _, toolID := range w.cliToolIDs {
@@ -202,6 +222,8 @@ func (w *Workspace) View(c *ui.Context) {
 						w.booksPage(c)
 					case "book-detail":
 						w.bookDetailPage(c)
+					case "clipboard":
+						w.clipboardPage(c)
 					case "todos", "habits", "notes", "photos", "server-tools":
 						w.module(c)
 					case "commands":
@@ -293,6 +315,36 @@ func (w *Workspace) View(c *ui.Context) {
 				}
 				if ui.PrimaryButton(c, "确认清空").Clicked() {
 					w.clearDatabase()
+				}
+			})
+		})
+	})
+	ui.Modal(c, &w.clipboardEditOpen, func() {
+		ui.Column(c).Width(640).Padding(24).Gap(14).
+			Background(ui.RGB(255, 255, 255)).Radius(12).Children(func() {
+			ui.Text(c, "编辑剪贴板内容").FontSize(20).Bold()
+			ui.TextArea(c, &w.clipboardEditContent).Height(260).FillWidth()
+			ui.Row(c).Gap(10).Children(func() {
+				if ui.PrimaryButton(c, "保存").Clicked() {
+					w.saveClipboardEdit()
+				}
+				if ui.Button(c, "取消").Clicked() {
+					w.clipboardEditOpen = false
+				}
+			})
+		})
+	})
+	ui.Modal(c, &w.clipboardClearOpen, func() {
+		ui.Column(c).Width(480).Padding(24).Gap(14).
+			Background(ui.RGB(255, 255, 255)).Radius(12).Children(func() {
+			ui.Text(c, "清除全部剪贴板历史？").FontSize(20).Bold()
+			ui.Text(c, "此操作会删除本地保存的全部剪贴板条目，无法撤销。").FontSize(13)
+			ui.Row(c).Gap(10).Children(func() {
+				if ui.Button(c, "取消").Clicked() {
+					w.clipboardClearOpen = false
+				}
+				if ui.PrimaryButton(c, "清除全部").Clicked() {
+					w.clearClipboardHistory()
 				}
 			})
 		})
@@ -392,6 +444,8 @@ func (w *Workspace) pageTitle() string {
 			return w.selectedBook.Name
 		}
 		return "书籍详情"
+	case "clipboard":
+		return "剪贴板管理"
 	case "timer":
 		return "番茄钟"
 	case "notes":
@@ -692,6 +746,100 @@ func bookCategoryLabel(category string) string {
 		return "漫画"
 	}
 	return "电子书"
+}
+
+func (w *Workspace) clipboardPage(c *ui.Context) {
+	w.panel(c, "剪贴板历史", "自动保存复制的文本，最多保留最近 50 条。双击条目可复制回系统剪贴板。", func() {
+		if len(w.clipboardEntries) == 0 {
+			ui.Text(c, "暂无剪贴板历史。").FontSize(13)
+			return
+		}
+		w.clipboardList.Key = func(index int) any { return w.clipboardEntries[index].ID }
+		w.clipboardList.Label = func(index int) string {
+			return w.clipboardEntries[index].Content
+		}
+		ui.List(c, &w.clipboardList, len(w.clipboardEntries), func(index int) {
+			entry := w.clipboardEntries[index]
+			row := ui.Row(c).FillWidth().Gap(12).Padding(10).
+				Border(1, ui.RGB(225, 228, 235)).Radius(8).Children(func() {
+				ui.Column(c).Grow(1).Gap(5).Children(func() {
+					ui.Text(c, formatClipboardTime(entry.CopiedAt)).FontSize(11)
+					ui.Text(c, entry.Content).FontSize(13)
+				})
+				if ui.Button(c, "编辑").Clicked() {
+					w.clipboardEditID = entry.ID
+					w.clipboardEditContent = entry.Content
+					w.clipboardEditOpen = true
+				}
+			})
+			if row.RowDoubleClicked() {
+				w.copyClipboardEntry(entry.Content)
+			}
+		}).FillWidth().Height(560)
+	})
+	ui.Row(c).FillWidth().Children(func() {
+		ui.Text(c, "").Grow(1)
+		if ui.Button(c, "清除历史").Clicked() {
+			w.clipboardClearOpen = true
+		}
+	})
+}
+
+func formatClipboardTime(value string) string {
+	parsed, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return value
+	}
+	return parsed.Local().Format("2006-01-02 15:04:05")
+}
+
+func (w *Workspace) copyClipboardEntry(content string) {
+	if w.clipboardManager != nil {
+		w.clipboardManager.copy(content)
+		return
+	}
+	mygo.Clipboard.WriteText(content)
+}
+
+func (w *Workspace) saveClipboardEdit() {
+	var err error
+	if w.clipboardManager != nil {
+		err = w.clipboardManager.UpdateEntry(w.clipboardEditID, w.clipboardEditContent)
+	} else {
+		_, err = w.services.UpdateClipboardEntry(w.clipboardEditID, w.clipboardEditContent)
+		if err == nil {
+			entries, listErr := w.services.ListClipboardEntries()
+			if listErr != nil {
+				err = listErr
+			} else {
+				w.SetClipboardEntries(entries)
+			}
+		}
+	}
+	if err != nil {
+		w.message = "编辑剪贴板内容失败：" + err.Error()
+		return
+	}
+	w.clipboardEditOpen = false
+	w.message = "剪贴板内容已更新。"
+}
+
+func (w *Workspace) clearClipboardHistory() {
+	var err error
+	if w.clipboardManager != nil {
+		err = w.clipboardManager.ClearHistory()
+	} else {
+		err = w.services.ClearClipboardHistory()
+		if err == nil {
+			w.SetClipboardEntries(nil)
+		}
+	}
+	if err != nil {
+		w.message = "清除剪贴板历史失败：" + err.Error()
+	} else {
+		w.message = "剪贴板历史已清除。"
+	}
+	w.clipboardClearOpen = false
 }
 
 func (w *Workspace) module(c *ui.Context) {
@@ -1569,6 +1717,13 @@ func (w *Workspace) clearDatabase() {
 	}
 	w.clearDatabaseDialogOpen = false
 	w.refresh()
+	w.SetClipboardEntries(nil)
+	if w.clipboardManager != nil {
+		if err := w.clipboardManager.Reload(); err != nil {
+			w.message = "刷新剪贴板历史失败：" + err.Error()
+			return
+		}
+	}
 	if w.message == "" {
 		w.message = "本地数据库已清空。"
 	}

@@ -41,6 +41,16 @@ func (s *Services) ClearBusinessData() error                       { return s.st
 func (s *Services) ClearDatabase() error                           { return s.store.ClearDatabase() }
 func (s *Services) ListHistory(limit int) ([]store.History, error) { return s.store.ListHistory(limit) }
 func (s *Services) DeleteCustomCommand(id string) error            { return s.store.DeleteCustomCommand(id) }
+func (s *Services) SaveClipboardContent(content string) (store.ClipboardEntry, error) {
+	return s.store.SaveClipboardContent(content)
+}
+func (s *Services) ListClipboardEntries() ([]store.ClipboardEntry, error) {
+	return s.store.ListClipboardEntries()
+}
+func (s *Services) UpdateClipboardEntry(id, content string) (store.ClipboardEntry, error) {
+	return s.store.UpdateClipboardEntry(id, content)
+}
+func (s *Services) ClearClipboardHistory() error { return s.store.ClearClipboardHistory() }
 
 func (s *Services) SetBackend(baseURL, token string) error {
 	baseURL = strings.TrimSpace(baseURL)

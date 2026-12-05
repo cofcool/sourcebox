@@ -96,6 +96,13 @@ CREATE TABLE IF NOT EXISTS command_history (
 );
 CREATE INDEX IF NOT EXISTS idx_command_history_created
   ON command_history(created_at DESC);
+CREATE TABLE IF NOT EXISTS clipboard_entries (
+  id TEXT PRIMARY KEY NOT NULL,
+  content TEXT NOT NULL,
+  copied_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_clipboard_entries_copied_at
+  ON clipboard_entries(copied_at DESC);
 `
 	_, err := s.db.Exec(schema)
 	if err != nil {
@@ -262,6 +269,7 @@ func (s *Store) ClearDatabase() error {
 
 	tables := []string{
 		"command_history",
+		"clipboard_entries",
 		"commands",
 		"sourcebox_notes",
 		"sourcebox_todos",

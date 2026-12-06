@@ -180,6 +180,9 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
     private var currentTodoQuery = ""
     private var currentTodoPage = 1
     private var currentTodoState = "todo"
+    private var currentHabitQuery = ""
+    private var currentHabitState = "doing"
+    private var habitRefreshRequestId = 0L
     var recordCategories by mutableStateOf<List<String>>(emptyList())
         private set
     var recordLabels by mutableStateOf<List<String>>(emptyList())
@@ -1395,10 +1398,19 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         recordHasNextPage = result.size > 15
     }
 
-    fun refreshHabits(query: String = "", state: String? = null) = perform {
-        val exports = withContext(Dispatchers.IO) { actionDatabase.allHabitExports(query, state) }
-        habits = exports.map { it.record }
-        habitExports = exports.associateBy { it.record.id }
+    fun refreshHabits(query: String = "", state: String? = "doing") {
+        currentHabitQuery = query
+        currentHabitState = state.orEmpty()
+        val requestId = ++habitRefreshRequestId
+        perform {
+            val exports = withContext(Dispatchers.IO) {
+                actionDatabase.allHabitExports(query, state)
+            }
+            if (requestId == habitRefreshRequestId) {
+                habits = exports.map { it.record }
+                habitExports = exports.associateBy { it.record.id }
+            }
+        }
     }
 
     fun refreshBooks(query: String = "", category: String = "", page: Int = 1) = perform {
@@ -1472,7 +1484,7 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
     ) = perform(
         onSuccess = { (_, isDirty) ->
             val exports = withContext(Dispatchers.IO) {
-                actionDatabase.allHabitExports()
+                actionDatabase.allHabitExports(currentHabitQuery, currentHabitState)
             }
             habits = exports.map { it.record }
             habitExports = exports.associateBy { it.record.id }

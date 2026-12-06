@@ -23,6 +23,7 @@ import net.cofcool.sourcebox.util.VertxDeployer;
 import net.cofcool.sourcebox.util.VertxUtils;
 
 import java.io.File;
+import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -118,6 +119,9 @@ public class WebVerticle extends AbstractVerticle implements VertxDeployer {
             r.json(new JsonObject().put("error", r.failure().getMessage()));
         });
 
+        router.get("/health")
+            .respond(r -> Future.succeededFuture(jvmHealth()));
+
         router.get("/")
             .respond(r -> Future.succeededFuture(webTools));
 
@@ -199,6 +203,47 @@ public class WebVerticle extends AbstractVerticle implements VertxDeployer {
             }
         }
         return router;
+    }
+
+    private static JsonObject jvmHealth() {
+        var runtime = ManagementFactory.getRuntimeMXBean();
+        var memory = ManagementFactory.getMemoryMXBean();
+        var threads = ManagementFactory.getThreadMXBean();
+        var garbageCollectors = ManagementFactory.getGarbageCollectorMXBeans()
+            .stream()
+            .map(gc -> JsonObject.of(
+                "name", gc.getName(),
+                "collectionCount", gc.getCollectionCount(),
+                "collectionTimeMillis", gc.getCollectionTime()
+            ))
+            .toList();
+
+        return JsonObject.of(
+            "status", "UP",
+            "jvm", JsonObject.of(
+                "version", runtime.getVmVersion(),
+                "uptimeMillis", runtime.getUptime(),
+                "availableProcessors", Runtime.getRuntime().availableProcessors(),
+                "memory", JsonObject.of(
+                    "heap", memoryUsage(memory.getHeapMemoryUsage()),
+                    "nonHeap", memoryUsage(memory.getNonHeapMemoryUsage())
+                ),
+                "threads", JsonObject.of(
+                    "live", threads.getThreadCount(),
+                    "daemon", threads.getDaemonThreadCount(),
+                    "peak", threads.getPeakThreadCount()
+                ),
+                "garbageCollectors", garbageCollectors
+            )
+        );
+    }
+
+    private static JsonObject memoryUsage(java.lang.management.MemoryUsage usage) {
+        return JsonObject.of(
+            "usedBytes", usage.getUsed(),
+            "committedBytes", usage.getCommitted(),
+            "maxBytes", usage.getMax()
+        );
     }
 
     private static String helpHtml(Collection<Tool> tools) {

@@ -532,7 +532,9 @@ private fun SourceboxApp(
                                     when (destination) {
                                         "tools" -> vm.refreshTodayActions()
                                         "todos" -> vm.refreshTodos()
-                                        "habits" -> vm.refreshHabits()
+                                        "habits" -> vm.refreshHabits(
+                                            state = if (showArchivedHabits) "cancel" else "doing"
+                                        )
                                     }
                                 },
                                 icon = { Icon(icon, contentDescription = label) },

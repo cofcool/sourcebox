@@ -45,7 +45,7 @@ func (s *Settings) View(c *ui.Context) {
 			if err != nil {
 				s.message = "Incremental sync failed: " + err.Error()
 			} else {
-				s.message = fmt.Sprintf("Incremental sync complete: %d actions, %d photos, %d albums.", counts.Actions, counts.Photos, counts.PhotoAlbums)
+				s.message = fmt.Sprintf("Incremental sync complete: %d actions.", counts.Actions)
 			}
 		}
 		if ui.Button(c, "Clear database").Clicked() {
@@ -56,7 +56,7 @@ func (s *Settings) View(c *ui.Context) {
 			if err != nil {
 				s.message = "Full sync failed: " + err.Error()
 			} else {
-				s.message = fmt.Sprintf("Full sync complete: %d actions, %d photos, %d albums.", counts.Actions, counts.Photos, counts.PhotoAlbums)
+				s.message = fmt.Sprintf("Full sync complete: %d actions.", counts.Actions)
 			}
 		}
 	})

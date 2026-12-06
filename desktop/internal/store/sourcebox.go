@@ -107,78 +107,12 @@ type SourceboxRecommendation struct {
 	Deleted    bool    `json:"deleted"`
 }
 
-type SourceboxPhotoAlbum struct {
-	ID           string  `json:"id"`
-	Name         string  `json:"name"`
-	Type         string  `json:"type"`
-	SourceRoots  string  `json:"sourceRoots"`
-	Recursive    bool    `json:"recursive"`
-	CoverPhotoID *string `json:"coverPhotoId"`
-	Status       string  `json:"status"`
-	CreateTime   *string `json:"createTime"`
-	UpdateTime   *string `json:"updateTime"`
-}
-
-type SourceboxPhoto struct {
-	ID             string  `json:"id"`
-	AlbumID        string  `json:"albumId"`
-	FileName       string  `json:"fileName"`
-	RelativePath   string  `json:"relativePath"`
-	SourcePath     string  `json:"sourcePath"`
-	MimeType       *string `json:"mimeType"`
-	SHA256         string  `json:"sha256"`
-	Size           int64   `json:"size"`
-	Width          *int    `json:"width"`
-	Height         *int    `json:"height"`
-	TakenAt        *string `json:"takenAt"`
-	MetadataStatus string  `json:"metadataStatus"`
-	MetadataJSON   *string `json:"metadataJson"`
-	Status         string  `json:"status"`
-	TrashedAt      *string `json:"trashedAt"`
-	CreateTime     *string `json:"createTime"`
-	UpdateTime     *string `json:"updateTime"`
-}
-
-type SourceboxSmartAlbum struct {
-	ID         string  `json:"id"`
-	Name       string  `json:"name"`
-	MatchType  string  `json:"matchType"`
-	RulesJSON  string  `json:"rulesJson"`
-	Enabled    bool    `json:"enabled"`
-	CreateTime *string `json:"createTime"`
-	UpdateTime *string `json:"updateTime"`
-}
-
-type SourceboxBackupJob struct {
-	JobID           string  `json:"jobId"`
-	Status          string  `json:"status"`
-	AlbumID         string  `json:"albumId"`
-	SourceDirectory *string `json:"sourceDirectory"`
-	Total           int     `json:"total"`
-	Completed       int     `json:"completed"`
-	Failed          int     `json:"failed"`
-	Error           *string `json:"error"`
-}
-
-type SourceboxBackupConfig struct {
-	SourceURI   string `json:"sourceUri"`
-	AlbumID     string `json:"albumId"`
-	WiFiOnly    bool   `json:"wifiOnly"`
-	AutoEnabled bool   `json:"autoEnabled"`
-}
-
 type SourceboxExport struct {
 	Record     SourceboxAction          `json:"record"`
 	Comments   []SourceboxActionComment `json:"comments"`
 	Checklists []SourceboxChecklist     `json:"checklists"`
 	Other      json.RawMessage          `json:"other"`
 	Habit      *SourceboxHabit          `json:"habit"`
-}
-
-type SourceboxPhotoExport struct {
-	Albums      []SourceboxPhotoAlbum `json:"albums"`
-	Photos      []SourceboxPhoto      `json:"photos"`
-	SmartAlbums []SourceboxSmartAlbum `json:"smartAlbums"`
 }
 
 type SourceboxSnapshot struct {
@@ -188,7 +122,6 @@ type SourceboxSnapshot struct {
 	ActionTypes     []SourceboxActionType     `json:"actionTypes"`
 	ActionTypeState string                    `json:"actionTypeStates"`
 	Recommendations []SourceboxRecommendation `json:"recommendations"`
-	Photos          SourceboxPhotoExport      `json:"photos"`
 }
 
 type SourceboxCounts struct {
@@ -203,9 +136,6 @@ type SourceboxCounts struct {
 	Habits          int `json:"habits"`
 	ActionTypes     int `json:"actionTypes"`
 	Recommendations int `json:"recommendations"`
-	PhotoAlbums     int `json:"photoAlbums"`
-	Photos          int `json:"photos"`
-	SmartAlbums     int `json:"smartAlbums"`
 }
 
 type SourceboxActionSummary struct {
@@ -221,15 +151,6 @@ type SourceboxActionSummary struct {
 	Duration   int    `json:"duration"`
 	Device     string `json:"device"`
 	CreateTime string `json:"createTime"`
-}
-
-type SourceboxPhotoSummary struct {
-	ID           string `json:"id"`
-	AlbumID      string `json:"albumId"`
-	FileName     string `json:"fileName"`
-	RelativePath string `json:"relativePath"`
-	Status       string `json:"status"`
-	TakenAt      string `json:"takenAt"`
 }
 
 func (s *Store) SaveSourceboxSnapshot(snapshot SourceboxSnapshot) error {
@@ -265,15 +186,6 @@ func (s *Store) ApplySourceboxSnapshot(
 	if forceFull || fullDatasets["recommendations"] {
 		if _, err := tx.Exec(`DELETE FROM sourcebox_recommendations`); err != nil {
 			return err
-		}
-	}
-	if forceFull || fullDatasets["photos"] {
-		for _, table := range []string{
-			"sourcebox_photo_albums", "sourcebox_photos", "sourcebox_smart_albums",
-		} {
-			if _, err := tx.Exec("DELETE FROM " + table); err != nil {
-				return err
-			}
 		}
 	}
 	if snapshot.Notes != nil {
@@ -332,47 +244,6 @@ create_time=excluded.create_time,update_time=excluded.update_time,deleted=exclud
 	if _, err := tx.Exec(`INSERT INTO sourcebox_metadata(key,value) VALUES('action_type_states',?)
 ON CONFLICT(key) DO UPDATE SET value=excluded.value`, snapshot.ActionTypeState); err != nil {
 		return err
-	}
-	for _, album := range snapshot.Photos.Albums {
-		if _, err := tx.Exec(`INSERT INTO sourcebox_photo_albums
-(id,name,type,source_roots,recursive,cover_photo_id,status,create_time,update_time)
-VALUES(?,?,?,?,?,?,?,?,?)
-ON CONFLICT(id) DO UPDATE SET name=excluded.name,type=excluded.type,source_roots=excluded.source_roots,
-recursive=excluded.recursive,cover_photo_id=excluded.cover_photo_id,status=excluded.status,
-create_time=excluded.create_time,update_time=excluded.update_time`,
-			album.ID, album.Name, album.Type, album.SourceRoots, album.Recursive,
-			album.CoverPhotoID, album.Status, album.CreateTime, album.UpdateTime); err != nil {
-			return err
-		}
-	}
-	for _, photo := range snapshot.Photos.Photos {
-		if _, err := tx.Exec(`INSERT INTO sourcebox_photos
-(id,album_id,file_name,relative_path,source_path,mime_type,sha256,size,width,height,taken_at,
-metadata_status,metadata_json,status,trashed_at,create_time,update_time)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-ON CONFLICT(id) DO UPDATE SET album_id=excluded.album_id,file_name=excluded.file_name,
-relative_path=excluded.relative_path,source_path=excluded.source_path,mime_type=excluded.mime_type,
-sha256=excluded.sha256,size=excluded.size,width=excluded.width,height=excluded.height,
-taken_at=excluded.taken_at,metadata_status=excluded.metadata_status,metadata_json=excluded.metadata_json,
-status=excluded.status,trashed_at=excluded.trashed_at,create_time=excluded.create_time,
-update_time=excluded.update_time`,
-			photo.ID, photo.AlbumID, photo.FileName, photo.RelativePath,
-			photo.SourcePath, photo.MimeType, photo.SHA256, photo.Size, photo.Width, photo.Height,
-			photo.TakenAt, photo.MetadataStatus, photo.MetadataJSON, photo.Status, photo.TrashedAt,
-			photo.CreateTime, photo.UpdateTime); err != nil {
-			return err
-		}
-	}
-	for _, album := range snapshot.Photos.SmartAlbums {
-		if _, err := tx.Exec(`INSERT INTO sourcebox_smart_albums
-(id,name,match_type,rules_json,enabled,create_time,update_time) VALUES(?,?,?,?,?,?,?)
-ON CONFLICT(id) DO UPDATE SET name=excluded.name,match_type=excluded.match_type,
-rules_json=excluded.rules_json,enabled=excluded.enabled,create_time=excluded.create_time,
-update_time=excluded.update_time`,
-			album.ID, album.Name, album.MatchType, album.RulesJSON, album.Enabled,
-			album.CreateTime, album.UpdateTime); err != nil {
-			return err
-		}
 	}
 	for dataset, cursor := range syncedAt {
 		if cursor == "" {
@@ -543,9 +414,6 @@ func (s *Store) SourceboxCounts() (SourceboxCounts, error) {
 		{"SELECT COUNT(*) FROM sourcebox_checklists", &counts.Checklists},
 		{"SELECT COUNT(*) FROM sourcebox_action_types", &counts.ActionTypes},
 		{"SELECT COUNT(*) FROM sourcebox_recommendations WHERE deleted = 0", &counts.Recommendations},
-		{"SELECT COUNT(*) FROM sourcebox_photo_albums", &counts.PhotoAlbums},
-		{"SELECT COUNT(*) FROM sourcebox_photos", &counts.Photos},
-		{"SELECT COUNT(*) FROM sourcebox_smart_albums", &counts.SmartAlbums},
 	}
 	for _, query := range queries {
 		if err := s.db.QueryRow(query.query).Scan(query.dest); err != nil {
@@ -592,28 +460,6 @@ func (s *Store) ListSourceboxNotes(limit int) ([]SourceboxNote, error) {
 			return nil, err
 		}
 		out = append(out, note)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) ListSourceboxPhotos(limit int) ([]SourceboxPhotoSummary, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 100
-	}
-	rows, err := s.db.Query(`SELECT id,album_id,file_name,relative_path,status,COALESCE(taken_at,'')
-FROM sourcebox_photos ORDER BY COALESCE(taken_at,create_time,'') DESC LIMIT ?`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]SourceboxPhotoSummary, 0)
-	for rows.Next() {
-		var photo SourceboxPhotoSummary
-		if err := rows.Scan(&photo.ID, &photo.AlbumID, &photo.FileName, &photo.RelativePath,
-			&photo.Status, &photo.TakenAt); err != nil {
-			return nil, err
-		}
-		out = append(out, photo)
 	}
 	return out, rows.Err()
 }

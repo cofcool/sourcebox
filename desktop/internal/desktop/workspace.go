@@ -56,7 +56,6 @@ type Workspace struct {
 	bookCategory            string
 	selectedBook            *store.SourceboxActionSummary
 	notes                   []store.SourceboxNote
-	photos                  []store.SourceboxPhotoSummary
 	todos                   []store.SourceboxActionSummary
 	mainWindow              *mygo.Window
 	appQuitting             bool
@@ -205,7 +204,6 @@ func (w *Workspace) View(c *ui.Context) {
 				ui.SidebarItem(c, "tasks", nil, "任务")
 				ui.SidebarItem(c, "timer", nil, "番茄钟")
 				ui.SidebarItem(c, "books", nil, "书籍")
-				ui.SidebarItem(c, "photos", nil, "照片")
 				ui.SidebarItem(c, "server-tools", nil, "服务端工具")
 				ui.SidebarItem(c, "clipboard", nil, "剪贴板")
 				ui.SidebarItem(c, "text-editor", nil, "文本编辑")
@@ -241,7 +239,7 @@ func (w *Workspace) View(c *ui.Context) {
 						w.clipboardPage(c)
 					case "text-editor":
 						w.textEditorPage(c)
-					case "todos", "habits", "notes", "photos", "server-tools":
+					case "todos", "habits", "notes", "server-tools":
 						w.module(c)
 					case "settings":
 						w.settingsPage(c)
@@ -465,8 +463,6 @@ func (w *Workspace) pageTitle() string {
 		return "番茄钟"
 	case "notes":
 		return "便笺"
-	case "photos":
-		return "照片与相册"
 	case "server-tools":
 		return "服务端工具"
 	case "settings":
@@ -863,8 +859,6 @@ func (w *Workspace) module(c *ui.Context) {
 		description = "查看习惯记录。"
 	case "notes":
 		description = "查看便笺。"
-	case "photos":
-		description = "查看照片与相册。"
 	case "server-tools":
 		description = "查看服务端工具。"
 	}
@@ -885,19 +879,6 @@ func (w *Workspace) module(c *ui.Context) {
 						date = *note.Date
 					}
 					ui.Text(c, date).FontSize(11)
-				})
-			}
-		})
-	case "photos":
-		w.panel(c, "照片列表", "", func() {
-			if len(w.photos) == 0 {
-				ui.Text(c, "暂无照片记录。").FontSize(13)
-			}
-			for _, photo := range w.photos {
-				ui.Row(c).FillWidth().Gap(10).Children(func() {
-					ui.Text(c, photo.FileName).Grow(1)
-					ui.Text(c, photo.RelativePath).FontSize(12)
-					ui.Text(c, photo.Status).FontSize(12)
 				})
 			}
 		})
@@ -1732,12 +1713,7 @@ func (w *Workspace) refresh() {
 		w.message = "读取便笺失败：" + err.Error()
 		return
 	}
-	photos, err := w.services.ListSourceboxPhotos(100)
-	if err != nil {
-		w.message = "读取照片数据失败：" + err.Error()
-		return
-	}
-	w.actions, w.records, w.books, w.todos, w.notes, w.photos = actions, records, books, todos, notes, photos
+	w.actions, w.records, w.books, w.todos, w.notes = actions, records, books, todos, notes
 	w.message = ""
 }
 
@@ -1748,7 +1724,7 @@ func (w *Workspace) sync() {
 		return
 	}
 	w.refresh()
-	w.syncMessage = fmt.Sprintf("增量同步完成：%d 条行动、%d 张照片、%d 个相册。", counts.Actions, counts.Photos, counts.PhotoAlbums)
+	w.syncMessage = fmt.Sprintf("增量同步完成：%d 条行动。", counts.Actions)
 }
 
 func (w *Workspace) fullSync() {
@@ -1758,7 +1734,7 @@ func (w *Workspace) fullSync() {
 		return
 	}
 	w.refresh()
-	w.syncMessage = fmt.Sprintf("全量同步完成：%d 条行动、%d 张照片、%d 个相册。", counts.Actions, counts.Photos, counts.PhotoAlbums)
+	w.syncMessage = fmt.Sprintf("全量同步完成：%d 条行动。", counts.Actions)
 }
 
 func (w *Workspace) loadTimerPreferences() {

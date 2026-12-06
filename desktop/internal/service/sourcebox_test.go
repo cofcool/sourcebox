@@ -32,8 +32,6 @@ func TestSyncSourceboxDataUsesSessionCredentialsAndPersistsExports(t *testing.T)
 			fmt.Fprint(w, `{"types":[{"id":"book","name":"Book","type":"record"}],"states":"todo,done"}`)
 		case "/action/recommend":
 			fmt.Fprint(w, `{"data":[{"id":"r1","dataId":"a1","table":"action"}]}`)
-		case "/photo/exportAll":
-			fmt.Fprint(w, `{"albums":[{"id":"p1","name":"Photos"}],"photos":[{"id":"f1","albumId":"p1","fileName":"one.jpg","size":12}],"smartAlbums":[]}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -54,8 +52,7 @@ func TestSyncSourceboxDataUsesSessionCredentialsAndPersistsExports(t *testing.T)
 		t.Fatal(err)
 	}
 	if counts.Actions != 1 || counts.Books != 1 || counts.Notes != 0 ||
-		counts.Commands != 1 || counts.ActionTypes != 1 ||
-		counts.Recommendations != 1 || counts.PhotoAlbums != 1 || counts.Photos != 1 {
+		counts.Commands != 1 || counts.ActionTypes != 1 || counts.Recommendations != 1 {
 		t.Fatalf("unexpected sync counts: %+v", counts)
 	}
 	actions, err := services.ListSourceboxActions("book", 10)
@@ -101,12 +98,6 @@ func TestSyncSourceboxDataUsesCursorsAndMergesIncrementalExports(t *testing.T) {
 			} else {
 				fmt.Fprint(w, `[]`)
 			}
-		case "/photo/exportAll":
-			if requestCounts[r.URL.Path] == 1 {
-				fmt.Fprint(w, `{"albums":[{"id":"p1","name":"Photos","updateTime":"2026-11-24 10:04:00"}],"photos":[{"id":"f1","albumId":"p1","fileName":"one.jpg","size":12,"updateTime":"2026-11-24 10:04:00"}],"smartAlbums":[]}`)
-			} else {
-				fmt.Fprint(w, `{"albums":[],"photos":[],"smartAlbums":[]}`)
-			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -129,8 +120,7 @@ func TestSyncSourceboxDataUsesCursorsAndMergesIncrementalExports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if counts.Actions != 2 || counts.Commands != 1 || counts.Recommendations != 1 ||
-		counts.Photos != 1 || counts.PhotoAlbums != 1 {
+	if counts.Actions != 2 || counts.Commands != 1 || counts.Recommendations != 1 {
 		t.Fatalf("incremental sync removed unchanged rows: %+v", counts)
 	}
 	actions, err := services.ListSourceboxActions("", 10)
@@ -145,7 +135,7 @@ func TestSyncSourceboxDataUsesCursorsAndMergesIncrementalExports(t *testing.T) {
 		t.Fatalf("incremental action merge = %#v", names)
 	}
 	for _, endpoint := range []string{
-		"/action/exportAll", "/cmd/exportAll", "/action/recommend", "/photo/exportAll",
+		"/action/exportAll", "/cmd/exportAll", "/action/recommend",
 	} {
 		if len(queries[endpoint]) != 2 || queries[endpoint][0] != "" || queries[endpoint][1] == "" {
 			t.Errorf("%s updateTime queries = %#v", endpoint, queries[endpoint])
@@ -155,12 +145,11 @@ func TestSyncSourceboxDataUsesCursorsAndMergesIncrementalExports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fullCounts.Actions != 1 || fullCounts.Commands != 0 ||
-		fullCounts.Recommendations != 0 || fullCounts.Photos != 0 || fullCounts.PhotoAlbums != 0 {
+	if fullCounts.Actions != 1 || fullCounts.Commands != 0 || fullCounts.Recommendations != 0 {
 		t.Fatalf("full sync should replace server-backed datasets: %+v", fullCounts)
 	}
 	for _, endpoint := range []string{
-		"/action/exportAll", "/cmd/exportAll", "/action/recommend", "/photo/exportAll",
+		"/action/exportAll", "/cmd/exportAll", "/action/recommend",
 	} {
 		if len(queries[endpoint]) != 3 || queries[endpoint][2] != "" {
 			t.Errorf("%s full sync query = %#v", endpoint, queries[endpoint])
@@ -168,6 +157,9 @@ func TestSyncSourceboxDataUsesCursorsAndMergesIncrementalExports(t *testing.T) {
 	}
 	if requestCounts["/note/exportAll"] != 0 {
 		t.Fatal("notes must not be downloaded as part of synchronization")
+	}
+	if requestCounts["/photo/exportAll"] != 0 {
+		t.Fatal("photos must not be downloaded as part of synchronization")
 	}
 }
 
@@ -297,8 +289,6 @@ func TestSyncPushesPendingChangesInQueueOrder(t *testing.T) {
 			fmt.Fprint(w, `{"types":[],"states":""}`)
 		case "/action/recommend":
 			fmt.Fprint(w, `[]`)
-		case "/photo/exportAll":
-			fmt.Fprint(w, `{"albums":[],"photos":[],"smartAlbums":[]}`)
 		default:
 			http.NotFound(w, r)
 		}

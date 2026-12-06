@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -125,12 +126,6 @@ func TestSourceboxSnapshotMapsAndroidFieldsToSQLite(t *testing.T) {
 		Notes:           []SourceboxNote{{ID: "note-1", Content: "memo", Date: &date, State: "NORMAL"}},
 		ActionTypes:     []SourceboxActionType{{ID: "type-1", Name: "Habit", Type: "habit"}},
 		Recommendations: []SourceboxRecommendation{{ID: "recommend-1", DataID: "action-1", Table: "action"}},
-		Photos: SourceboxPhotoExport{
-			Albums: []SourceboxPhotoAlbum{{ID: "album-1", Name: "Trips", Recursive: true}},
-			Photos: []SourceboxPhoto{{ID: "photo-1", AlbumID: "album-1", FileName: "photo.jpg",
-				RelativePath: "2026/photo.jpg", SourcePath: "/photos/photo.jpg", SHA256: "abc", Size: 42}},
-			SmartAlbums: []SourceboxSmartAlbum{{ID: "smart-1", Name: "Recent", Enabled: true}},
-		},
 	}
 	if err := s.SaveSourceboxSnapshot(snapshot); err != nil {
 		t.Fatal(err)
@@ -141,8 +136,7 @@ func TestSourceboxSnapshotMapsAndroidFieldsToSQLite(t *testing.T) {
 	}
 	if counts.Actions != 1 || counts.Habits != 1 || counts.Comments != 1 ||
 		counts.Checklists != 1 || counts.Notes != 1 || counts.ActionTypes != 1 ||
-		counts.Recommendations != 1 || counts.PhotoAlbums != 1 || counts.Photos != 1 ||
-		counts.SmartAlbums != 1 {
+		counts.Recommendations != 1 {
 		t.Fatalf("unexpected persisted counts: %+v", counts)
 	}
 
@@ -154,13 +148,6 @@ func TestSourceboxSnapshotMapsAndroidFieldsToSQLite(t *testing.T) {
 	}
 	if name != "Walk" || actionType != "habit" || comments != `["daily"]` || duration != 7 {
 		t.Fatalf("action fields were not mapped: %q %q %q %d", name, actionType, comments, duration)
-	}
-	if err := s.db.QueryRow(`SELECT source_path,size FROM sourcebox_photos WHERE id=?`,
-		"photo-1").Scan(&name, &duration); err != nil {
-		t.Fatal(err)
-	}
-	if name != "/photos/photo.jpg" || duration != 42 {
-		t.Fatalf("photo fields were not mapped: %q %d", name, duration)
 	}
 	actions, err := s.ListSourceboxActions("", 0)
 	if err != nil || len(actions) != 1 || actions[0].Device != device || actions[0].CreateTime != created {
@@ -237,7 +224,28 @@ func TestPendingRecordDetailsAreReadAndCompleted(t *testing.T) {
 }
 
 func TestSourceboxSchemaIncludesAndroidModelFields(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "data"))
+	dataDir := t.TempDir()
+	legacyDB, err := sql.Open("sqlite", filepath.Join(dataDir, "app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{
+		"sourcebox_photo_albums",
+		"sourcebox_photos",
+		"sourcebox_smart_albums",
+		"sourcebox_photo_backup_jobs",
+		"sourcebox_photo_backup_config",
+	} {
+		if _, err := legacyDB.Exec("CREATE TABLE " + table + " (id TEXT)"); err != nil {
+			legacyDB.Close()
+			t.Fatal(err)
+		}
+	}
+	if err := legacyDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,20 +263,11 @@ func TestSourceboxSchemaIncludesAndroidModelFields(t *testing.T) {
 			"create_time", "update_time"},
 		"sourcebox_habits": {"id", "category", "action_id", "note", "unit", "freq_num", "freq_den",
 			"question", "target_value", "target_type", "create_time", "update_time"},
-		"sourcebox_action_types":    {"id", "name", "type", "create_time"},
-		"sourcebox_recommendations": {"id", "data_id", "table_name", "create_time", "update_time", "deleted"},
-		"sourcebox_photo_albums": {"id", "name", "type", "source_roots", "recursive", "cover_photo_id",
-			"status", "create_time", "update_time"},
-		"sourcebox_photos": {"id", "album_id", "file_name", "relative_path", "source_path", "mime_type",
-			"sha256", "size", "width", "height", "taken_at", "metadata_status", "metadata_json", "status",
-			"trashed_at", "create_time", "update_time"},
-		"sourcebox_smart_albums": {"id", "name", "match_type", "rules_json", "enabled", "create_time", "update_time"},
-		"sourcebox_photo_backup_jobs": {"job_id", "status", "album_id", "source_directory", "total",
-			"completed", "failed", "error"},
-		"sourcebox_photo_backup_config": {"id", "source_uri", "album_id", "wifi_only", "auto_enabled"},
-		"sourcebox_tool_definitions":    {"id", "description"},
-		"sourcebox_tool_arguments":      {"tool_id", "key", "description", "default_value", "required", "demo"},
-		"sourcebox_tool_events":         {"id", "source_json", "tool", "action", "success"},
+		"sourcebox_action_types":     {"id", "name", "type", "create_time"},
+		"sourcebox_recommendations":  {"id", "data_id", "table_name", "create_time", "update_time", "deleted"},
+		"sourcebox_tool_definitions": {"id", "description"},
+		"sourcebox_tool_arguments":   {"tool_id", "key", "description", "default_value", "required", "demo"},
+		"sourcebox_tool_events":      {"id", "source_json", "tool", "action", "success"},
 		"sourcebox_habit_value_changes": {"checklist_id", "checklist_id_ref", "content", "first_value",
 			"last_value", "current_value", "create_time", "update_time"},
 	}
@@ -294,6 +293,15 @@ func TestSourceboxSchemaIncludesAndroidModelFields(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s columns = %v; want %v", table, got, want)
 		}
+	}
+	var photoTables int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master
+WHERE type='table' AND (name LIKE 'sourcebox_photo%' OR name='sourcebox_smart_albums')`).
+		Scan(&photoTables); err != nil {
+		t.Fatal(err)
+	}
+	if photoTables != 0 {
+		t.Fatalf("obsolete photo tables remain after migration: %d", photoTables)
 	}
 }
 

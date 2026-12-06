@@ -94,62 +94,6 @@ CREATE TABLE IF NOT EXISTS sourcebox_recommendations (
   update_time TEXT,
   deleted INTEGER NOT NULL DEFAULT 0
 );
-CREATE TABLE IF NOT EXISTS sourcebox_photo_albums (
-  id TEXT PRIMARY KEY NOT NULL,
-  name TEXT NOT NULL DEFAULT '',
-  type TEXT NOT NULL DEFAULT 'MANUAL',
-  source_roots TEXT NOT NULL DEFAULT '',
-  recursive INTEGER NOT NULL DEFAULT 1,
-  cover_photo_id TEXT,
-  status TEXT NOT NULL DEFAULT 'NORMAL',
-  create_time TEXT,
-  update_time TEXT
-);
-CREATE TABLE IF NOT EXISTS sourcebox_photos (
-  id TEXT PRIMARY KEY NOT NULL,
-  album_id TEXT NOT NULL DEFAULT '',
-  file_name TEXT NOT NULL DEFAULT '',
-  relative_path TEXT NOT NULL DEFAULT '',
-  source_path TEXT NOT NULL DEFAULT '',
-  mime_type TEXT,
-  sha256 TEXT NOT NULL DEFAULT '',
-  size INTEGER NOT NULL DEFAULT 0,
-  width INTEGER,
-  height INTEGER,
-  taken_at TEXT,
-  metadata_status TEXT NOT NULL DEFAULT 'SCANNED',
-  metadata_json TEXT,
-  status TEXT NOT NULL DEFAULT 'NORMAL',
-  trashed_at TEXT,
-  create_time TEXT,
-  update_time TEXT
-);
-CREATE TABLE IF NOT EXISTS sourcebox_smart_albums (
-  id TEXT PRIMARY KEY NOT NULL,
-  name TEXT NOT NULL DEFAULT '',
-  match_type TEXT NOT NULL DEFAULT 'ALL',
-  rules_json TEXT NOT NULL DEFAULT '[]',
-  enabled INTEGER NOT NULL DEFAULT 1,
-  create_time TEXT,
-  update_time TEXT
-);
-CREATE TABLE IF NOT EXISTS sourcebox_photo_backup_jobs (
-  job_id TEXT PRIMARY KEY NOT NULL,
-  status TEXT NOT NULL DEFAULT 'QUEUED',
-  album_id TEXT NOT NULL DEFAULT '',
-  source_directory TEXT,
-  total INTEGER NOT NULL DEFAULT 0,
-  completed INTEGER NOT NULL DEFAULT 0,
-  failed INTEGER NOT NULL DEFAULT 0,
-  error TEXT
-);
-CREATE TABLE IF NOT EXISTS sourcebox_photo_backup_config (
-  id INTEGER PRIMARY KEY CHECK(id = 1),
-  source_uri TEXT NOT NULL DEFAULT '',
-  album_id TEXT NOT NULL DEFAULT '',
-  wifi_only INTEGER NOT NULL DEFAULT 1,
-  auto_enabled INTEGER NOT NULL DEFAULT 0
-);
 CREATE TABLE IF NOT EXISTS sourcebox_tool_definitions (
   id TEXT PRIMARY KEY NOT NULL,
   description TEXT NOT NULL DEFAULT ''
@@ -246,8 +190,6 @@ CREATE INDEX IF NOT EXISTS idx_sourcebox_habits_action
   ON sourcebox_habits(action_id);
 CREATE INDEX IF NOT EXISTS idx_sourcebox_recommendations_data
   ON sourcebox_recommendations(table_name, data_id);
-CREATE INDEX IF NOT EXISTS idx_sourcebox_photos_album_taken
-  ON sourcebox_photos(album_id, taken_at);
 CREATE INDEX IF NOT EXISTS idx_sourcebox_pending_order
   ON sourcebox_pending_changes(id);
 `
@@ -256,6 +198,17 @@ func (s *Store) migrateSourcebox() error {
 	_, err := s.db.Exec(sourceboxSchema)
 	if err != nil {
 		return err
+	}
+	for _, table := range []string{
+		"sourcebox_photo_albums",
+		"sourcebox_photos",
+		"sourcebox_smart_albums",
+		"sourcebox_photo_backup_jobs",
+		"sourcebox_photo_backup_config",
+	} {
+		if _, err := s.db.Exec("DROP TABLE IF EXISTS " + table); err != nil {
+			return err
+		}
 	}
 	rows, err := s.db.Query(`PRAGMA table_info(sourcebox_recommendations)`)
 	if err != nil {

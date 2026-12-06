@@ -74,24 +74,18 @@ func (s *Services) syncSourceboxData(forceFull bool) (store.SourceboxCounts, err
 		return store.SourceboxCounts{}, fmt.Errorf("decode /action/recommend response: %w", err)
 	}
 	snapshot.Recommendations = recommendations
-	if err := s.getBackendJSON(exportPath("/photo/exportAll", cursors["photos"]), &snapshot.Photos); err != nil {
-		return store.SourceboxCounts{}, err
-	}
-
 	nextCursors := map[string]string{
 		"actions":  maxSyncCursor(cursors["actions"], actionUpdateTimes(snapshot.Actions)...),
 		"commands": maxSyncCursor(cursors["commands"], commandUpdateTimes(snapshot.Commands)...),
 		"recommendations": maxSyncCursor(
 			cursors["recommendations"], recommendationUpdateTimes(snapshot.Recommendations)...,
 		),
-		"photos": maxSyncCursor(cursors["photos"], photoUpdateTimes(snapshot.Photos)...),
-		"types":  maxSyncCursor(cursors["types"], actionTypeCreateTimes(snapshot.ActionTypes)...),
+		"types": maxSyncCursor(cursors["types"], actionTypeCreateTimes(snapshot.ActionTypes)...),
 	}
 	fullDatasets := map[string]bool{
 		"actions":         forceFull || cursors["actions"] == "",
 		"commands":        forceFull || cursors["commands"] == "",
 		"recommendations": forceFull || cursors["recommendations"] == "",
-		"photos":          forceFull || cursors["photos"] == "",
 	}
 	if err := s.store.ApplySourceboxSnapshot(snapshot, nextCursors, fullDatasets, forceFull); err != nil {
 		return store.SourceboxCounts{}, fmt.Errorf("save synchronized data: %w", err)
@@ -196,20 +190,6 @@ func recommendationUpdateTimes(recommendations []store.SourceboxRecommendation) 
 	updates := make([]*string, 0, len(recommendations))
 	for _, recommendation := range recommendations {
 		updates = append(updates, recommendation.UpdateTime)
-	}
-	return updates
-}
-
-func photoUpdateTimes(photos store.SourceboxPhotoExport) []*string {
-	updates := make([]*string, 0, len(photos.Albums)+len(photos.Photos)+len(photos.SmartAlbums))
-	for _, album := range photos.Albums {
-		updates = append(updates, album.UpdateTime)
-	}
-	for _, photo := range photos.Photos {
-		updates = append(updates, photo.UpdateTime)
-	}
-	for _, album := range photos.SmartAlbums {
-		updates = append(updates, album.UpdateTime)
 	}
 	return updates
 }
@@ -323,10 +303,6 @@ func (s *Services) ListSourceboxActions(actionType string, limit int) ([]store.S
 
 func (s *Services) ListSourceboxNotes(limit int) ([]store.SourceboxNote, error) {
 	return s.store.ListSourceboxNotes(limit)
-}
-
-func (s *Services) ListSourceboxPhotos(limit int) ([]store.SourceboxPhotoSummary, error) {
-	return s.store.ListSourceboxPhotos(limit)
 }
 
 func (s *Services) getBackendJSON(path string, target any) error {

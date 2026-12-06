@@ -1,19 +1,15 @@
 package desktop
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"image"
-	"image/color"
-	"image/draw"
-	"image/png"
 	"strings"
 	"unicode"
 
 	"github.com/egoist/mygo"
 	"github.com/example/thesourcebox-desktop/internal/service"
 	"github.com/example/thesourcebox-desktop/internal/store"
+	"github.com/example/thesourcebox-desktop/resources"
 )
 
 const clipboardTrayItemMaxWidth = 200
@@ -44,10 +40,10 @@ func (m *ClipboardManager) Start(
 		return err
 	}
 
-	menu := newClipboardTrayMenu(nil, m.copy, m.clearFromTray)
+	menu := newClipboardTrayMenu(nil, m.showWindow, m.copy, m.clearFromTray, mygo.App.Quit)
 	tray, trayErr := mygo.NewTray(mygo.TrayOptions{
 		ID:             "sourcebox-clipboard",
-		Icon:           clipboardTrayIcon(),
+		Icon:           resources.TrayIcon,
 		IconIsTemplate: true,
 		ToolTip:        "剪贴板管理",
 		Menu:           menu,
@@ -116,7 +112,7 @@ func (m *ClipboardManager) reload() error {
 		return err
 	}
 	if m.tray != nil {
-		m.tray.SetMenu(newClipboardTrayMenu(entries, m.copy, m.clearFromTray))
+		m.tray.SetMenu(newClipboardTrayMenu(entries, m.showWindow, m.copy, m.clearFromTray, mygo.App.Quit))
 	}
 	if m.onEntries != nil && m.window != nil {
 		m.window.Update(func() {
@@ -128,6 +124,12 @@ func (m *ClipboardManager) reload() error {
 
 func (m *ClipboardManager) copy(content string) {
 	mygo.Clipboard.WriteText(content)
+}
+
+func (m *ClipboardManager) showWindow() {
+	if m.window != nil {
+		m.window.Show()
+	}
 }
 
 func (m *ClipboardManager) clearFromTray() {
@@ -159,11 +161,23 @@ func clipboardTrayGroups(entries []store.ClipboardEntry) [5][]store.ClipboardEnt
 
 func newClipboardTrayMenu(
 	entries []store.ClipboardEntry,
+	showWindow func(),
 	copyContent func(string),
 	clearHistory func(),
+	quit func(),
 ) *mygo.Menu {
 	groups := clipboardTrayGroups(entries)
-	items := make([]*mygo.MenuItem, 0, 7)
+	items := make([]*mygo.MenuItem, 0, 8)
+	items = append(items, &mygo.MenuItem{
+		ID:    "clipboard-show-window",
+		Label: "打开主窗口",
+		Click: func(*mygo.MenuItem, *mygo.Window) {
+			showWindow()
+		},
+	})
+	if len(entries) > 0 {
+		items = append(items, mygo.Separator())
+	}
 	for groupIndex, group := range groups {
 		if len(group) == 0 {
 			continue
@@ -196,6 +210,13 @@ func newClipboardTrayMenu(
 		Label: "清除历史",
 		Click: func(*mygo.MenuItem, *mygo.Window) {
 			clearHistory()
+		},
+	})
+	items = append(items, mygo.Separator(), &mygo.MenuItem{
+		ID:    "clipboard-quit",
+		Label: "退出",
+		Click: func(*mygo.MenuItem, *mygo.Window) {
+			quit()
 		},
 	})
 	return mygo.NewMenu(items)
@@ -240,20 +261,4 @@ func clipboardRuneWidth(character rune) int {
 		return 7
 	}
 	return 14
-}
-
-func clipboardTrayIcon() []byte {
-	img := image.NewNRGBA(image.Rect(0, 0, 32, 32))
-	ink := color.NRGBA{A: 255}
-	draw.Draw(img, image.Rect(8, 6, 24, 28), image.NewUniform(ink), image.Point{}, draw.Src)
-	draw.Draw(img, image.Rect(11, 3, 21, 9), image.NewUniform(color.NRGBA{}), image.Point{}, draw.Src)
-	draw.Draw(img, image.Rect(12, 4, 20, 7), image.NewUniform(ink), image.Point{}, draw.Src)
-	draw.Draw(img, image.Rect(11, 12, 21, 14), image.NewUniform(color.NRGBA{}), image.Point{}, draw.Src)
-	draw.Draw(img, image.Rect(11, 17, 21, 19), image.NewUniform(color.NRGBA{}), image.Point{}, draw.Src)
-	draw.Draw(img, image.Rect(11, 22, 18, 24), image.NewUniform(color.NRGBA{}), image.Point{}, draw.Src)
-	var buffer bytes.Buffer
-	if err := png.Encode(&buffer, img); err != nil {
-		return nil
-	}
-	return buffer.Bytes()
 }

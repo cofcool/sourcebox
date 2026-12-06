@@ -32,19 +32,34 @@ func TestClipboardTrayMenuShowsOnlyPopulatedGroups(t *testing.T) {
 		entries[index] = store.ClipboardEntry{ID: fmt.Sprint(index + 1), Content: fmt.Sprintf("content-%d", index+1)}
 	}
 
-	menu := newClipboardTrayMenu(entries, func(string) {}, func() {})
+	showCalled, quitCalled := false, false
+	menu := newClipboardTrayMenu(
+		entries, func() { showCalled = true }, func(string) {}, func() {}, func() { quitCalled = true },
+	)
 	items := menu.Items()
-	if len(items) != 4 {
-		t.Fatalf("menu has %d items, want 2 groups, separator, and clear action", len(items))
+	if len(items) != 8 {
+		t.Fatalf("menu has %d items, want open, 2 groups, separators, clear, and exit actions", len(items))
 	}
-	if items[0].Label != "1-10" || len(items[0].Submenu) != 10 ||
-		items[1].Label != "11-20" || len(items[1].Submenu) != 3 {
-		t.Fatalf("populated groups = %+v, %+v", items[0], items[1])
+	if items[0].Label != "打开主窗口" || items[2].Label != "1-10" || len(items[2].Submenu) != 10 ||
+		items[3].Label != "11-20" || len(items[3].Submenu) != 3 {
+		t.Fatalf("populated tray menu = %+v", items)
+	}
+	items[0].Click(items[0], nil)
+	if !showCalled {
+		t.Fatal("open window menu item did not invoke its action")
+	}
+	if items[7].Label != "退出" {
+		t.Fatalf("exit menu item = %+v", items[7])
+	}
+	items[7].Click(items[7], nil)
+	if !quitCalled {
+		t.Fatal("exit menu item did not invoke quit")
 	}
 
-	emptyMenu := newClipboardTrayMenu(nil, func(string) {}, func() {})
+	emptyMenu := newClipboardTrayMenu(nil, func() {}, func(string) {}, func() {}, func() {})
 	emptyItems := emptyMenu.Items()
-	if len(emptyItems) != 1 || emptyItems[0].Label != "清除历史" {
+	if len(emptyItems) != 4 || emptyItems[0].Label != "打开主窗口" ||
+		emptyItems[1].Label != "清除历史" || emptyItems[3].Label != "退出" {
 		t.Fatalf("empty clipboard menu = %+v", emptyItems)
 	}
 }

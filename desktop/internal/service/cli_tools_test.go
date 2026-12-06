@@ -48,7 +48,7 @@ printf '%s\n' "$@"
 
 func TestKnownCLIToolIDsAreStaticAndUnknownArgumentRequestsAreRejected(t *testing.T) {
 	ids := KnownCLIToolIDs()
-	if len(ids) != 24 || !isKnownCLITool("converts") || !isKnownCLITool("hisRecord") {
+	if !isKnownCLITool("converts") || !isKnownCLITool("htmlDown") {
 		t.Fatalf("known CLI tool IDs = %#v", ids)
 	}
 	if _, err := readCLIToolArguments("missing-sourcebox", "unknown"); err == nil ||

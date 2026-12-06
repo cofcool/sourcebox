@@ -24,18 +24,10 @@ type Workspace struct {
 	syncMessage             string
 	lastErrorToast          string
 	windowTitle             string
-	lastRun                 string
 	backend                 string
 	username                string
 	password                string
 	testPath                string
-	name                    string
-	executable              string
-	argsJSON                string
-	workingDir              string
-	timeout                 string
-	commands                []store.Command
-	history                 []store.History
 	cliToolIDs              []string
 	cliToolArguments        map[string][]service.CLIToolArgument
 	cliToolArgumentsLoaded  map[string]bool
@@ -47,6 +39,7 @@ type Workspace struct {
 	cliToolRunID            uint64
 	cliToolTerminalID       string
 	cliTerminal             *terminal.Terminal
+	textEditor              textEditorState
 	clipboardManager        *ClipboardManager
 	clipboardEntries        []store.ClipboardEntry
 	clipboardList           ui.ListState
@@ -66,6 +59,7 @@ type Workspace struct {
 	photos                  []store.SourceboxPhotoSummary
 	todos                   []store.SourceboxActionSummary
 	mainWindow              *mygo.Window
+	appQuitting             bool
 	todoTitle               string
 	todoRemark              string
 	todoDialogOpen          bool
@@ -125,8 +119,6 @@ func NewWorkspace(services *service.Services) *Workspace {
 		page:                    "today",
 		backend:                 services.BackendURL(),
 		testPath:                "/health",
-		argsJSON:                "[]",
-		timeout:                 "30",
 		timerName:               "专注",
 		timerWorkInput:          "40",
 		timerBreakInput:         "5",
@@ -164,6 +156,19 @@ func (w *Workspace) SetMainWindow(window *mygo.Window) {
 	w.mainWindow = window
 	w.windowTitle = w.pageTitle()
 	window.SetTitle(w.windowTitle)
+	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+		w.appQuitting = true
+	})
+	mygo.App.OnQuitCanceled(func() {
+		w.appQuitting = false
+	})
+	window.OnClose(func(event *mygo.CloseEvent) {
+		if w.appQuitting {
+			return
+		}
+		event.PreventDefault()
+		window.Hide()
+	})
 	window.OnClosed(func() {
 		if w.cliTerminal != nil {
 			if err := w.cliTerminal.Close(); err != nil {
@@ -203,15 +208,14 @@ func (w *Workspace) View(c *ui.Context) {
 				ui.SidebarItem(c, "photos", nil, "照片")
 				ui.SidebarItem(c, "server-tools", nil, "服务端工具")
 				ui.SidebarItem(c, "clipboard", nil, "剪贴板")
+				ui.SidebarItem(c, "text-editor", nil, "文本编辑")
 			})
 			ui.SidebarSection(c, "命令行工具", nil, func() {
 				for _, toolID := range w.cliToolIDs {
 					ui.SidebarItem(c, cliToolPageID(toolID), nil, toolID)
 				}
 			})
-			ui.SidebarSection(c, "桌面工具", nil, func() {
-				ui.SidebarItem(c, "commands", nil, "本地命令")
-				ui.SidebarItem(c, "history", nil, "执行历史")
+			ui.SidebarSection(c, "更多", nil, func() {
 				ui.SidebarItem(c, "settings", nil, "设置")
 			})
 		}).Width(230).FillHeight()
@@ -235,12 +239,10 @@ func (w *Workspace) View(c *ui.Context) {
 						w.bookDetailPage(c)
 					case "clipboard":
 						w.clipboardPage(c)
+					case "text-editor":
+						w.textEditorPage(c)
 					case "todos", "habits", "notes", "photos", "server-tools":
 						w.module(c)
-					case "commands":
-						w.commandsPage(c)
-					case "history":
-						w.historyPage(c)
 					case "settings":
 						w.settingsPage(c)
 					default:
@@ -457,6 +459,8 @@ func (w *Workspace) pageTitle() string {
 		return "书籍详情"
 	case "clipboard":
 		return "剪贴板管理"
+	case "text-editor":
+		return "文本编辑"
 	case "timer":
 		return "番茄钟"
 	case "notes":
@@ -465,10 +469,6 @@ func (w *Workspace) pageTitle() string {
 		return "照片与相册"
 	case "server-tools":
 		return "服务端工具"
-	case "commands":
-		return "本地命令"
-	case "history":
-		return "执行历史"
 	case "settings":
 		return "设置"
 	default:
@@ -562,32 +562,6 @@ func (w *Workspace) timerPage(c *ui.Context) {
 
 func (w *Workspace) today(c *ui.Context) {
 	w.showActions(c, "")
-	w.panel(c, "快速操作", "保持 Android 端的主要入口，同时提供桌面工具。", func() {
-		ui.Row(c).Gap(10).Children(func() {
-			if ui.Button(c, "打开本地命令").Clicked() {
-				w.page = "commands"
-			}
-			if ui.Button(c, "连接设置").Clicked() {
-				w.page = "settings"
-			}
-		})
-	})
-	w.panel(c, "本地命令", "在桌面运行和管理自定义命令。", func() {
-		if len(w.commands) == 0 {
-			ui.Text(c, "暂无可用命令。").FontSize(13)
-		}
-		for _, command := range w.commands {
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, command.Name).Grow(1)
-				if ui.Button(c, "运行").Clicked() {
-					w.runCommand(command.ID)
-				}
-			})
-		}
-		if w.lastRun != "" {
-			ui.TextArea(c, &w.lastRun).ReadOnly(true).Height(140).FillWidth()
-		}
-	})
 }
 
 func (w *Workspace) booksPage(c *ui.Context) {
@@ -957,46 +931,57 @@ func (w *Workspace) cliToolPage(c *ui.Context, id string) {
 
 	tool := service.CLITool{ID: id, Arguments: w.cliToolArguments[id]}
 	w.ensureCLIToolValues(tool)
-	w.panel(c, tool.ID, "", func() {
-		for _, argument := range tool.Arguments {
-			value := w.cliToolValues[tool.ID][argument.Key]
-			label := "--" + argument.Key
-			if argument.Required {
-				label += " *"
-			}
-			ui.Column(c).FillWidth().Gap(5).Children(func() {
-				ui.Text(c, label).FontSize(13).Bold()
-				ui.TextInput(c, value).Placeholder(argument.Demo).FillWidth()
-				if argument.Description != "" {
-					ui.Text(c, argument.Description).FontSize(11)
-				}
-			})
-		}
-	})
-	w.panel(c, "执行", "使用内嵌终端运行本机 sourcebox CLI。", func() {
-		values := w.cliToolValuesFor(tool)
-		preview, err := w.services.CLIToolCommandPreview(tool, values)
-		if err != nil {
-			preview = "sourcebox --tool=" + tool.ID
-		}
-		ui.Text(c, preview).FontSize(12)
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+		ui.Box(c).Grow(1)
+		label := "执行命令"
 		if w.cliToolRunning {
-			ui.Text(c, "正在执行…").FontSize(12)
-			if ui.Button(c, "强制结束（Ctrl+C）").Clicked() {
-				w.stopCLITool()
-			}
-		} else if ui.PrimaryButton(c, "执行命令").Clicked() {
+			label = "执行中…"
+		}
+		if ui.PrimaryButton(c, label).Disabled(w.cliToolRunning).Clicked() {
 			w.executeCLITool(tool)
 		}
-		if w.cliToolTerminalID == tool.ID && w.cliToolOutput != "" {
-			ui.Text(c, w.cliToolOutput).FontSize(12)
-		}
 	})
-	if w.cliTerminal != nil && w.cliToolTerminalID == tool.ID {
-		w.panel(c, "执行终端", "", func() {
-			terminal.View(c, w.cliTerminal).FillWidth().Height(340)
+
+	ui.Row(c).FillWidth().AlignItems(ui.Stretch).Gap(16).Children(func() {
+		panel := func(title string, body func()) {
+			ui.Column(c).Grow(1).MinWidth(0).Padding(16).Gap(10).
+				Border(1, ui.RGB(210, 215, 225)).Radius(10).Children(func() {
+				ui.Text(c, title).FontSize(16).Bold()
+				body()
+			})
+		}
+		panel("参数", func() {
+			if len(tool.Arguments) == 0 {
+				ui.Text(c, "此工具无需参数。").FontSize(13)
+			}
+			for _, argument := range tool.Arguments {
+				value := w.cliToolValues[tool.ID][argument.Key]
+				label := "--" + argument.Key
+				if argument.Required {
+					label += " *"
+				}
+				ui.Column(c).FillWidth().Gap(5).Children(func() {
+					ui.Text(c, label).FontSize(13).Bold()
+					ui.TextInput(c, value).Placeholder(argument.Demo).FillWidth()
+					if argument.Description != "" {
+						ui.Text(c, argument.Description).FontSize(11)
+					}
+				})
+			}
 		})
-	}
+		panel("执行终端", func() {
+			if w.cliToolTerminalID == tool.ID && w.cliToolOutput != "" {
+				ui.Text(c, w.cliToolOutput).FontSize(12)
+			}
+			if w.cliTerminal != nil && w.cliToolTerminalID == tool.ID {
+				terminal.View(c, w.cliTerminal).FillWidth().Height(560)
+			} else {
+				ui.Column(c).FillWidth().Height(560).Center().Children(func() {
+					ui.Text(c, "点击右上角执行命令以查看终端输出。").FontSize(13)
+				})
+			}
+		})
+	})
 }
 
 func (w *Workspace) loadCLIToolArguments(toolID string) {
@@ -1070,10 +1055,6 @@ func (w *Workspace) executeCLITool(tool service.CLITool) {
 		w.cliToolOutput = "获取命令工作目录失败：" + err.Error()
 		return
 	}
-	commandPreview, previewErr := w.services.CLIToolCommandPreview(tool, values)
-	if previewErr != nil {
-		commandPreview = "sourcebox --tool=" + tool.ID
-	}
 	if w.cliTerminal != nil {
 		if err := w.cliTerminal.Close(); err != nil {
 			w.cliToolTerminalID = tool.ID
@@ -1086,7 +1067,7 @@ func (w *Workspace) executeCLITool(tool service.CLITool) {
 	runID := w.cliToolRunID
 	w.cliToolTerminalID = tool.ID
 	w.cliToolRunning = true
-	w.cliToolOutput = "命令：" + commandPreview + "（运行中）"
+	w.cliToolOutput = "正在执行…"
 	term, err := terminal.New(terminal.Options{
 		Command: command,
 		Dir:     workingDir,
@@ -1096,7 +1077,7 @@ func (w *Workspace) executeCLITool(tool service.CLITool) {
 					return
 				}
 				w.cliToolRunning = false
-				w.cliToolOutput = fmt.Sprintf("命令：%s（退出码：%d）", commandPreview, code)
+				w.cliToolOutput = fmt.Sprintf("执行结束，退出码：%d", code)
 			})
 		},
 	})
@@ -1108,12 +1089,6 @@ func (w *Workspace) executeCLITool(tool service.CLITool) {
 		return
 	}
 	w.cliTerminal = term
-}
-
-func (w *Workspace) stopCLITool() {
-	if w.cliTerminal != nil {
-		w.cliTerminal.Send([]byte{3})
-	}
 }
 
 func cliToolPageID(id string) string {
@@ -1655,75 +1630,6 @@ func (w *Workspace) showActions(c *ui.Context, actionType string) {
 	})
 }
 
-func (w *Workspace) commandsPage(c *ui.Context) {
-	w.panel(c, "已注册命令", "执行时参数会分别传递，不经过 shell 拼接。", func() {
-		for _, command := range w.commands {
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).Gap(3).Children(func() {
-					ui.Text(c, command.Name).Bold()
-					if command.Kind == "custom" {
-						ui.Text(c, command.Executable).FontSize(12)
-					} else {
-						ui.Text(c, "内置命令").FontSize(12)
-					}
-				})
-				if ui.PrimaryButton(c, "运行").Clicked() {
-					w.runCommand(command.ID)
-				}
-				if command.Kind == "custom" && ui.Button(c, "删除").Clicked() {
-					if err := w.services.DeleteCustomCommand(command.ID); err != nil {
-						w.message = "删除失败：" + err.Error()
-					} else {
-						w.message = "自定义命令已删除。"
-						w.refresh()
-					}
-				}
-			})
-		}
-		if w.lastRun != "" {
-			ui.TextArea(c, &w.lastRun).ReadOnly(true).Height(150).FillWidth()
-		}
-	})
-	w.panel(c, "添加自定义命令", "参数使用 JSON 字符串数组。", func() {
-		ui.TextInput(c, &w.name).Placeholder("例如：检查状态").Label("名称").FillWidth()
-		ui.TextInput(c, &w.executable).Placeholder("git 或 /usr/bin/python3").Label("可执行文件").FillWidth()
-		ui.TextArea(c, &w.argsJSON).Label("参数 JSON 数组").Height(90).FillWidth()
-		ui.TextInput(c, &w.workingDir).Placeholder("可选").Label("工作目录").FillWidth()
-		ui.TextInput(c, &w.timeout).Placeholder("1–300").Label("超时（秒）").Width(180)
-		if ui.PrimaryButton(c, "保存命令").Clicked() {
-			w.createCommand()
-		}
-	})
-}
-
-func (w *Workspace) historyPage(c *ui.Context) {
-	w.panel(c, "最近执行", "最多显示最近 50 条执行历史。", func() {
-		if ui.Button(c, "刷新").Clicked() {
-			w.refresh()
-		}
-		if len(w.history) == 0 {
-			ui.Text(c, "暂无执行记录。").FontSize(13)
-		}
-		for _, item := range w.history {
-			created, err := time.Parse(time.RFC3339Nano, item.CreatedAt)
-			when := item.CreatedAt
-			if err == nil {
-				when = created.Local().Format("2006-01-02 15:04:05")
-			}
-			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-				status := "失败"
-				if item.ExitCode == 0 {
-					status = "成功"
-				}
-				ui.Text(c, status).Width(52)
-				ui.Text(c, item.Command).Grow(1)
-				ui.Text(c, fmt.Sprintf("%d ms", item.DurationMS)).Width(72)
-				ui.Text(c, when).Width(155)
-			})
-		}
-	})
-}
-
 func (w *Workspace) settingsPage(c *ui.Context) {
 	w.panel(c, "后端连接", "兼容 Android 的 Basic Auth；用户名和密码只在本次运行期间保留。", func() {
 		ui.TextInput(c, &w.backend).Placeholder("https://api.example.com").Label("后端根地址").FillWidth()
@@ -1801,16 +1707,6 @@ func (w *Workspace) panel(c *ui.Context, title, detail string, body func()) {
 }
 
 func (w *Workspace) refresh() {
-	commands, err := w.services.ListCommands()
-	if err != nil {
-		w.message = "读取命令失败：" + err.Error()
-		return
-	}
-	history, err := w.services.ListHistory(50)
-	if err != nil {
-		w.message = "读取历史失败：" + err.Error()
-		return
-	}
 	actions, err := w.services.ListSourceboxActions("", 100)
 	if err != nil {
 		w.message = "读取行动数据失败：" + err.Error()
@@ -1841,7 +1737,6 @@ func (w *Workspace) refresh() {
 		w.message = "读取照片数据失败：" + err.Error()
 		return
 	}
-	w.commands, w.history = commands, history
 	w.actions, w.records, w.books, w.todos, w.notes, w.photos = actions, records, books, todos, notes, photos
 	w.message = ""
 }
@@ -1864,17 +1759,6 @@ func (w *Workspace) fullSync() {
 	}
 	w.refresh()
 	w.syncMessage = fmt.Sprintf("全量同步完成：%d 条行动、%d 张照片、%d 个相册。", counts.Actions, counts.Photos, counts.PhotoAlbums)
-}
-
-func (w *Workspace) runCommand(id string) {
-	result, err := w.services.RunCommand(id)
-	if err != nil {
-		w.message = "执行失败：" + err.Error()
-		return
-	}
-	w.lastRun = fmt.Sprintf("%s · 退出码 %d · %d ms\n%s\n%s",
-		result.Command, result.ExitCode, result.DurationMS, result.Stdout, result.Stderr)
-	w.refresh()
 }
 
 func (w *Workspace) loadTimerPreferences() {
@@ -2200,19 +2084,4 @@ func phaseLabel(phase string) string {
 		return "专注"
 	}
 	return "休息"
-}
-
-func (w *Workspace) createCommand() {
-	timeout := 30
-	if _, err := fmt.Sscanf(w.timeout, "%d", &timeout); err != nil {
-		w.message = "超时秒数必须是 1 到 300 之间的整数。"
-		return
-	}
-	if _, err := w.services.CreateCustomCommand(w.name, w.executable, w.argsJSON, w.workingDir, timeout); err != nil {
-		w.message = "保存命令失败：" + err.Error()
-		return
-	}
-	w.name, w.executable, w.argsJSON, w.workingDir = "", "", "[]", ""
-	w.message = "自定义命令已保存。"
-	w.refresh()
 }

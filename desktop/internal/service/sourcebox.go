@@ -302,12 +302,64 @@ func (s *Services) ListSourceboxActions(actionType string, limit int) ([]store.S
 	return s.store.ListSourceboxActions(actionType, limit)
 }
 
+func (s *Services) SearchSourceboxActions(
+	filters store.SourceboxActionSearchFilters, limit, offset int,
+) ([]store.SourceboxActionSummary, int, error) {
+	return s.store.SearchSourceboxActions(filters, limit, offset)
+}
+
+func (s *Services) ListSourceboxActionSearchOptions(actionType, field string) ([]string, error) {
+	return s.store.ListSourceboxActionSearchOptions(actionType, field)
+}
+
+func (s *Services) ListRecommendedSourceboxActionIDs() ([]string, error) {
+	return s.store.ListRecommendedSourceboxActionIDs()
+}
+
+func (s *Services) RecommendSourceboxAction(actionID string) error {
+	actionID = strings.TrimSpace(actionID)
+	if actionID == "" {
+		return errors.New("action ID is required")
+	}
+	path := "/action/recommend/" + url.PathEscape(actionID)
+	response, err := s.requestBackend("POST", path, "", 2<<20)
+	if err != nil {
+		return fmt.Errorf("recommend action %s: %w", actionID, err)
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return backendResponseError(path, response.StatusCode, response.Body)
+	}
+	var recommendation store.SourceboxRecommendation
+	if err := json.Unmarshal([]byte(response.Body), &recommendation); err != nil {
+		return fmt.Errorf("decode recommendation for action %s: %w", actionID, err)
+	}
+	if recommendation.DataID != actionID || recommendation.Table != "action_record" || recommendation.Deleted {
+		return fmt.Errorf("backend returned an invalid recommendation for action %s", actionID)
+	}
+	if err := s.store.SaveSourceboxRecommendation(recommendation); err != nil {
+		return fmt.Errorf("cache recommendation for action %s: %w", actionID, err)
+	}
+	return nil
+}
+
 func (s *Services) ListSourceboxNotes(limit int) ([]store.SourceboxNote, error) {
 	return s.store.ListSourceboxNotes(limit)
 }
 
 func (s *Services) ListSourceboxCommands() ([]store.SourceboxCommand, error) {
 	return s.store.ListSourceboxCommands()
+}
+
+func (s *Services) SearchSourceboxCommands(query string, recommendedOnly bool) ([]store.SourceboxCommand, error) {
+	return s.store.SearchSourceboxCommands(query, recommendedOnly)
+}
+
+func (s *Services) SetSourceboxCommandRecommended(commandID string, recommended bool) error {
+	return s.store.SetSourceboxCommandRecommended(commandID, recommended)
+}
+
+func (s *Services) ListRecommendedSourceboxCommandIDs() ([]string, error) {
+	return s.store.ListRecommendedSourceboxCommandIDs()
 }
 
 func (s *Services) SaveSourceboxCommand(command store.SourceboxCommand) (store.SourceboxCommand, error) {

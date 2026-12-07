@@ -245,8 +245,37 @@ func (s *Store) migrateSourcebox() error {
 	if !hasDeleted {
 		_, err = s.db.Exec(`ALTER TABLE sourcebox_recommendations
 ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0`)
+		if err != nil {
+			return err
+		}
 	}
-	return err
+	return s.migrateSourceboxCommandRecommendations()
+}
+
+func (s *Store) migrateSourceboxCommandRecommendations() error {
+	var exists int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master
+WHERE type='table' AND name='sourcebox_command_recommendations'`).Scan(&exists); err != nil {
+		return err
+	}
+	if exists == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO sourcebox_recommendations
+(id,data_id,table_name,create_time,update_time,deleted)
+SELECT 'local-command-recommendation:'||command_id,command_id,'command_record',
+CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,0 FROM sourcebox_command_recommendations`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DROP TABLE sourcebox_command_recommendations`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) migrateSourceboxCommandTags() error {

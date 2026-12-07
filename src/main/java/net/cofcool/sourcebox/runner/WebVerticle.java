@@ -18,6 +18,7 @@ import net.cofcool.sourcebox.internal.api.KosyncIndex;
 import net.cofcool.sourcebox.internal.api.LuceneSearchService;
 import net.cofcool.sourcebox.internal.api.NoteIndex;
 import net.cofcool.sourcebox.internal.api.PhotoIndex;
+import net.cofcool.sourcebox.util.DataSize;
 import net.cofcool.sourcebox.util.SqlRepository;
 import net.cofcool.sourcebox.util.VertxDeployer;
 import net.cofcool.sourcebox.util.VertxUtils;
@@ -220,6 +221,14 @@ public class WebVerticle extends AbstractVerticle implements VertxDeployer {
 
         return JsonObject.of(
             "status", "UP",
+            "disks", java.util.Arrays.stream(File.listRoots())
+                .map(root -> JsonObject.of(
+                    "path", root.getPath(),
+                    "total", new DataSize(root.getTotalSpace()),
+                    "free", new DataSize(root.getFreeSpace()),
+                    "usable", new DataSize(root.getUsableSpace())
+                ))
+                .toList(),
             "jvm", JsonObject.of(
                 "version", runtime.getVmVersion(),
                 "uptimeMillis", runtime.getUptime(),
@@ -240,9 +249,9 @@ public class WebVerticle extends AbstractVerticle implements VertxDeployer {
 
     private static JsonObject memoryUsage(java.lang.management.MemoryUsage usage) {
         return JsonObject.of(
-            "usedBytes", usage.getUsed(),
-            "committedBytes", usage.getCommitted(),
-            "maxBytes", usage.getMax()
+            "used", new DataSize(usage.getUsed()),
+            "committed", new DataSize(usage.getCommitted()),
+            "max", new DataSize(usage.getMax())
         );
     }
 

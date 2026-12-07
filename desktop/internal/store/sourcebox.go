@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 type SourceboxNote struct {
@@ -227,7 +228,7 @@ func (s *Store) ApplySourceboxSnapshot(
 		}
 	}
 	if forceFull || fullDatasets["recommendations"] {
-		if _, err := tx.Exec(`DELETE FROM sourcebox_recommendations`); err != nil {
+		if _, err := tx.Exec(`DELETE FROM sourcebox_recommendations WHERE table_name!='command_record'`); err != nil {
 			return err
 		}
 	}
@@ -464,20 +465,76 @@ func (s *Store) ListSourceboxActions(actionType string, limit int) ([]SourceboxA
 	if limit < 0 || limit > 500 {
 		limit = 100
 	}
-	actions, err := s.effectiveSourceboxActionSummaries()
+	actions, _, err := s.SearchSourceboxActions(SourceboxActionSearchFilters{
+		Type: actionType, SortField: "start", SortFallbackToCreateTime: true,
+	}, limit, 0)
+	return actions, err
+}
+
+func (s *Store) ListRecommendedSourceboxActionIDs() ([]string, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT data_id FROM sourcebox_recommendations
+WHERE table_name='action_record' AND deleted=0 ORDER BY data_id`)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]SourceboxActionSummary, 0)
-	for _, action := range actions {
-		if actionType == "" || action.Type == actionType {
-			out = append(out, action)
-			if limit > 0 && len(out) == limit {
-				break
-			}
+	defer rows.Close()
+	ids := make([]string, 0)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
 		}
+		ids = append(ids, id)
 	}
-	return out, nil
+	return ids, rows.Err()
+}
+
+func (s *Store) SaveSourceboxRecommendation(recommendation SourceboxRecommendation) error {
+	if recommendation.ID == "" || recommendation.DataID == "" || recommendation.Table == "" {
+		return fmt.Errorf("recommendation ID, data ID, and table are required")
+	}
+	_, err := s.db.Exec(`INSERT INTO sourcebox_recommendations
+(id,data_id,table_name,create_time,update_time,deleted) VALUES(?,?,?,?,?,?)
+ON CONFLICT(id) DO UPDATE SET data_id=excluded.data_id, table_name=excluded.table_name,
+create_time=excluded.create_time, update_time=excluded.update_time, deleted=excluded.deleted`,
+		recommendation.ID, recommendation.DataID, recommendation.Table,
+		recommendation.CreateTime, recommendation.UpdateTime, recommendation.Deleted)
+	return err
+}
+
+func (s *Store) SetSourceboxCommandRecommended(commandID string, recommended bool) error {
+	if strings.TrimSpace(commandID) == "" {
+		return fmt.Errorf("command ID is required")
+	}
+	now := time.Now().UTC().Format("2006-01-02 15:04:05")
+	deleted := 1
+	if recommended {
+		deleted = 0
+	}
+	_, err := s.db.Exec(`INSERT INTO sourcebox_recommendations
+(id,data_id,table_name,create_time,update_time,deleted) VALUES(?,?,'command_record',?,?,?)
+ON CONFLICT(id) DO UPDATE SET data_id=excluded.data_id,table_name=excluded.table_name,
+update_time=excluded.update_time,deleted=excluded.deleted`,
+		"local-command-recommendation:"+commandID, commandID, now, now, deleted)
+	return err
+}
+
+func (s *Store) ListRecommendedSourceboxCommandIDs() ([]string, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT data_id FROM sourcebox_recommendations
+WHERE table_name='command_record' AND deleted=0 ORDER BY data_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := make([]string, 0)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 func (s *Store) ListSourceboxNotes(limit int) ([]SourceboxNote, error) {

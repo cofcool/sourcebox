@@ -369,6 +369,39 @@ func TestDecodeRecommendationsAcceptsSingleAndWrappedObjects(t *testing.T) {
 	}
 }
 
+func TestRecommendSourceboxActionPersistsBackendRecommendation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/action/recommend/action-1" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"id":"recommend-1","dataId":"action-1","table":"action_record","deleted":false}`)
+	}))
+	defer server.Close()
+
+	db, err := store.Open(filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	services := New(db)
+	if err := services.SetBackendURL(server.URL); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := services.RecommendSourceboxAction("action-1"); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := services.ListRecommendedSourceboxActionIDs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids[0] != "action-1" {
+		t.Fatalf("recommended action IDs = %v, want [action-1]", ids)
+	}
+}
+
 func TestSaveSourceboxCommandPersistsServerResponse(t *testing.T) {
 	requests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

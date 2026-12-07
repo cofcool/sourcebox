@@ -19,110 +19,147 @@ import (
 )
 
 type Workspace struct {
-	services                *service.Services
-	page                    string
-	message                 string
-	syncMessage             string
-	lastErrorToast          string
-	windowTitle             string
-	backend                 string
-	username                string
-	password                string
-	testPath                string
-	cliToolIDs              []string
-	cliToolArguments        map[string][]service.CLIToolArgument
-	cliToolArgumentsLoaded  map[string]bool
-	cliToolArgumentsLoading map[string]bool
-	cliToolArgumentsError   map[string]string
-	cliToolValues           map[string]map[string]*string
-	cliToolOutput           string
-	cliToolRunning          bool
-	cliToolRunID            uint64
-	cliToolTerminalID       string
-	cliTerminal             *terminal.Terminal
-	commands                []store.SourceboxCommand
-	commandQuery            string
-	commandDialogOpen       bool
-	commandDialog           store.SourceboxCommand
-	commandDialogCommand    string
-	commandDialogAlias      string
-	commandDialogTags       string
-	commandDialogRemark     string
-	commandTerminal         *terminal.Terminal
-	commandTerminalRunning  bool
-	commandTerminalStatus   string
-	commandTerminalRunID    uint64
-	textEditor              textEditorState
-	clipboardManager        *ClipboardManager
-	clipboardEntries        []store.ClipboardEntry
-	clipboardList           ui.ListState
-	clipboardEditOpen       bool
-	clipboardEditID         string
-	clipboardEditContent    string
-	clipboardClearOpen      bool
-	actions                 []store.SourceboxActionSummary
-	records                 []store.SourceboxActionSummary
-	books                   []store.SourceboxActionSummary
-	bookPageNumber          int
-	bookSearchInput         string
-	bookQuery               string
-	bookCategory            string
-	selectedBook            *store.SourceboxActionSummary
-	notes                   []store.SourceboxNote
-	todos                   []store.SourceboxActionSummary
-	mainWindow              *mygo.Window
-	appQuitting             bool
-	todoTitle               string
-	todoRemark              string
-	todoDialogOpen          bool
-	clearDatabaseDialogOpen bool
-	todoDialogID            string
-	todoDialogTitle         string
-	todoDialogRemark        string
-	todoDialogState         string
-	todoDialogStart         string
-	todoDialogEnd           string
-	todoDialogCreated       string
-	recordQuery             string
-	recordStateFilter       string
-	recordCategoryFilter    string
-	recordFilterKey         string
-	recordPageNumber        int
-	recordDialogOpen        bool
-	recordDialogAction      store.SourceboxAction
-	recordDialogName        string
-	recordDialogRemark      string
-	recordDialogCategory    string
-	recordDialogLabels      string
-	recordDialogRefs        string
-	recordDialogStart       string
-	recordDialogEnd         string
-	recordDialogDuration    string
-	recordDialogState       string
-	recordDialogComments    []store.SourceboxActionComment
-	recordDialogChecklists  []*store.SourceboxChecklist
-	recordCommentInput      string
-	recordCommentTab        int
-	recordChecklistName     string
-	recordChecklistLast     string
-	timerName               string
-	timerWorkInput          string
-	timerBreakInput         string
-	timerWorkMinutes        int
-	timerBreakMinutes       int
-	timerRuleID             string
-	timerRunning            bool
-	timerPaused             bool
-	timerWorkPhase          bool
-	timerRemaining          time.Duration
-	timerDeadline           time.Time
-	timerPhaseStarted       time.Time
-	timerElapsed            time.Duration
-	timerStop               chan struct{}
-	timerGeneration         uint64
-	timerCycles             int
-	timerSaving             bool
-	restOverlay             *mygo.Window
+	services                  *service.Services
+	page                      string
+	message                   string
+	syncMessage               string
+	lastErrorToast            string
+	windowTitle               string
+	backend                   string
+	username                  string
+	password                  string
+	backendStatus             string
+	cliToolIDs                []string
+	cliToolArguments          map[string][]service.CLIToolArgument
+	cliToolArgumentsLoaded    map[string]bool
+	cliToolArgumentsLoading   map[string]bool
+	cliToolArgumentsError     map[string]string
+	cliToolValues             map[string]map[string]*string
+	cliToolOutput             string
+	cliToolRunning            bool
+	cliToolRunID              uint64
+	cliToolTerminalID         string
+	cliTerminal               *terminal.Terminal
+	recommendedCommandIDs     []string
+	commandQuery              string
+	commandRecommendedOnly    bool
+	commandSearchKey          string
+	commandSearchResults      []store.SourceboxCommand
+	commandSearchError        string
+	commandDialogOpen         bool
+	commandDialog             store.SourceboxCommand
+	commandDialogCommand      string
+	commandDialogAlias        string
+	commandDialogTags         string
+	commandDialogRemark       string
+	commandTerminal           *terminal.Terminal
+	commandTerminalRunning    bool
+	commandTerminalStatus     string
+	commandTerminalRunID      uint64
+	textEditor                textEditorState
+	clipboardManager          *ClipboardManager
+	clipboardEntries          []store.ClipboardEntry
+	clipboardList             ui.ListState
+	clipboardEditOpen         bool
+	clipboardEditID           string
+	clipboardEditContent      string
+	clipboardClearOpen        bool
+	actionSearchType          string
+	actionSearchCategory      string
+	actionSearchState         string
+	actionSearchStartFrom     actionSearchDateFilter
+	actionSearchStartTo       actionSearchDateFilter
+	actionSearchEndFrom       actionSearchDateFilter
+	actionSearchEndTo         actionSearchDateFilter
+	actionSearchQuery         string
+	actionSearchSortField     string
+	actionSearchAscending     bool
+	actionSearchResults       []store.SourceboxActionSummary
+	actionSearchHasSearched   bool
+	actionSearchError         string
+	actionSearchCategories    []string
+	actionSearchStates        []string
+	actionSearchOptionsLoaded bool
+	todayTodos                []store.SourceboxActionSummary
+	todayHistoryRecords       []store.SourceboxActionSummary
+	todayRecommendedActions   []store.SourceboxActionSummary
+	todayDataDate             string
+	recommendedActionIDs      []string
+	bookPageNumber            int
+	bookSearchInput           string
+	bookQuery                 string
+	bookCategory              string
+	bookSearchKey             string
+	bookSearchLoaded          bool
+	bookSearchPage            []store.SourceboxActionSummary
+	bookSearchTotal           int
+	bookSearchLoadedPage      int
+	selectedBook              *store.SourceboxActionSummary
+	bookDetailOpen            bool
+	notes                     []store.SourceboxNote
+	todos                     []store.SourceboxActionSummary
+	timerRules                []store.SourceboxActionSummary
+	habitActions              []store.SourceboxActionSummary
+	mainWindow                *mygo.Window
+	appQuitting               bool
+	todoTitle                 string
+	todoRemark                string
+	todoDialogOpen            bool
+	clearDatabaseDialogOpen   bool
+	todoDialogID              string
+	todoDialogTitle           string
+	todoDialogRemark          string
+	todoDialogState           string
+	todoDialogStart           string
+	todoDialogEnd             string
+	todoDialogCreated         string
+	recordQuery               string
+	recordStateFilter         string
+	recordCategoryFilter      string
+	recordFilterKey           string
+	recordPageNumber          int
+	recordSearchLoadedKey     string
+	recordSearchLoadedPage    int
+	recordSearchPage          []store.SourceboxActionSummary
+	recordSearchTotal         int
+	recordSearchError         string
+	recordCategoryOptions     []string
+	recordCategoriesLoaded    bool
+	recordDialogOpen          bool
+	recordDialogAction        store.SourceboxAction
+	recordDialogName          string
+	recordDialogRemark        string
+	recordDialogCategory      string
+	recordDialogLabels        string
+	recordDialogRefs          string
+	recordDialogStart         string
+	recordDialogEnd           string
+	recordDialogDuration      string
+	recordDialogState         string
+	recordDialogComments      []store.SourceboxActionComment
+	recordDialogChecklists    []*store.SourceboxChecklist
+	recordCommentInput        string
+	recordCommentTab          int
+	recordChecklistName       string
+	recordChecklistLast       string
+	timerName                 string
+	timerWorkInput            string
+	timerBreakInput           string
+	timerWorkMinutes          int
+	timerBreakMinutes         int
+	timerRuleID               string
+	timerRunning              bool
+	timerPaused               bool
+	timerWorkPhase            bool
+	timerRemaining            time.Duration
+	timerDeadline             time.Time
+	timerPhaseStarted         time.Time
+	timerElapsed              time.Duration
+	timerStop                 chan struct{}
+	timerGeneration           uint64
+	timerCycles               int
+	timerSaving               bool
+	restOverlay               *mygo.Window
 }
 
 func NewWorkspace(services *service.Services) *Workspace {
@@ -130,7 +167,6 @@ func NewWorkspace(services *service.Services) *Workspace {
 		services:                services,
 		page:                    "today",
 		backend:                 services.BackendURL(),
-		testPath:                "/health",
 		timerName:               "专注",
 		timerWorkInput:          "40",
 		timerBreakInput:         "5",
@@ -149,16 +185,14 @@ func NewWorkspace(services *service.Services) *Workspace {
 	}
 	w.refresh()
 	w.loadTimerPreferences()
-	for _, action := range w.actions {
-		if action.Type == "timer" {
-			if workMinutes, breakMinutes, ok := parseTimerRule(action.Remark); ok {
-				w.timerRuleID = action.ID
-				w.timerName = action.Name
-				w.timerWorkMinutes, w.timerBreakMinutes = workMinutes, breakMinutes
-				w.timerWorkInput, w.timerBreakInput = strconv.Itoa(workMinutes), strconv.Itoa(breakMinutes)
-				w.timerRemaining = time.Duration(workMinutes) * time.Minute
-				break
-			}
+	for _, action := range w.timerRules {
+		if workMinutes, breakMinutes, ok := parseTimerRule(action.Remark); ok {
+			w.timerRuleID = action.ID
+			w.timerName = action.Name
+			w.timerWorkMinutes, w.timerBreakMinutes = workMinutes, breakMinutes
+			w.timerWorkInput, w.timerBreakInput = strconv.Itoa(workMinutes), strconv.Itoa(breakMinutes)
+			w.timerRemaining = time.Duration(workMinutes) * time.Minute
+			break
 		}
 	}
 	return w
@@ -232,6 +266,7 @@ func (w *Workspace) View(c *ui.Context) {
 				ui.SidebarItem(c, "server-tools", nil, "服务端工具")
 				ui.SidebarItem(c, "clipboard", nil, "剪贴板")
 				ui.SidebarItem(c, "text-editor", nil, "文本编辑")
+				ui.SidebarItem(c, "action-search", nil, "搜索")
 			})
 			ui.SidebarSection(c, "命令行工具", nil, func() {
 				for _, toolID := range w.cliToolIDs {
@@ -250,6 +285,8 @@ func (w *Workspace) View(c *ui.Context) {
 			ui.Scroll(c).Fill().Children(func() {
 				ui.Column(c).FillWidth().Gap(16).Children(func() {
 					switch w.page {
+					case "action-search":
+						w.actionSearchPage(c)
 					case "today":
 						w.today(c)
 					case "timer":
@@ -260,8 +297,6 @@ func (w *Workspace) View(c *ui.Context) {
 						w.booksPage(c)
 					case "commands":
 						w.commandsPage(c)
-					case "book-detail":
-						w.bookDetailPage(c)
 					case "clipboard":
 						w.clipboardPage(c)
 					case "text-editor":
@@ -333,6 +368,7 @@ func (w *Workspace) View(c *ui.Context) {
 					w.refresh()
 					w.message = "待办已更新；前往设置同步到服务端。"
 				}
+				w.recommendationButton(c, w.todoDialogID)
 				if ui.Button(c, "取消").Clicked() {
 					w.todoDialogOpen = false
 				}
@@ -437,6 +473,7 @@ func (w *Workspace) View(c *ui.Context) {
 						if ui.PrimaryButton(c, "保存信息").Clicked() {
 							w.saveRecord()
 						}
+						w.recommendationButton(c, w.recordDialogAction.ID)
 						if ui.Button(c, "取消").Clicked() {
 							w.recordDialogOpen = false
 						}
@@ -485,6 +522,7 @@ func (w *Workspace) View(c *ui.Context) {
 						if ui.Button(c, "保存").Clicked() {
 							w.saveSourceboxCommand()
 						}
+						w.commandRecommendationButton(c, w.commandDialog.ID)
 						if ui.Button(c, "取消").Clicked() {
 							w.closeCommandEditor()
 						}
@@ -514,6 +552,9 @@ func (w *Workspace) View(c *ui.Context) {
 			})
 		})
 	})
+	persistentModal(c, &w.bookDetailOpen, func() {
+		w.bookDetailDialog(c)
+	})
 }
 
 func (w *Workspace) shouldShowErrorToast() bool {
@@ -535,6 +576,8 @@ func (w *Workspace) pageTitle() string {
 	switch w.page {
 	case "today":
 		return "今日"
+	case "action-search":
+		return "搜索"
 	case "todos":
 		return "待办"
 	case "habits":
@@ -545,11 +588,6 @@ func (w *Workspace) pageTitle() string {
 		return "书籍记录"
 	case "commands":
 		return "命令管理"
-	case "book-detail":
-		if w.selectedBook != nil {
-			return w.selectedBook.Name
-		}
-		return "书籍详情"
 	case "clipboard":
 		return "剪贴板管理"
 	case "text-editor":
@@ -569,27 +607,30 @@ func (w *Workspace) pageTitle() string {
 
 func (w *Workspace) timerPage(c *ui.Context) {
 	w.panel(c, "番茄钟规则", "在下方设置桌面计时", func() {
-		for _, action := range w.actions {
+		for _, action := range w.timerRules {
 			workMinutes, breakMinutes, ok := parseTimerRule(action.Remark)
-			if action.Type != "timer" || !ok {
+			if !ok {
 				continue
 			}
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).Gap(3).Children(func() {
-					ui.Text(c, action.Name).Bold()
-					ui.Text(c, fmt.Sprintf("专注 %d 分钟 · 休息 %d 分钟", workMinutes, breakMinutes)).FontSize(12)
-				})
-				if ui.Button(c, "选择").Clicked() {
-					if w.timerRunning || w.timerPaused {
-						w.message = "当前计时正在进行，结束或重置后再切换规则。"
-					} else {
-						w.timerRuleID, w.timerName = action.ID, action.Name
-						w.timerWorkMinutes, w.timerBreakMinutes = workMinutes, breakMinutes
-						w.timerWorkInput, w.timerBreakInput = strconv.Itoa(workMinutes), strconv.Itoa(breakMinutes)
-						w.timerRemaining = time.Duration(workMinutes) * time.Minute
-						w.message = "已选择计时规则：" + action.Name
+			ui.Column(c).FillWidth().Padding(12).Gap(6).
+				Border(1, ui.RGB(225, 228, 235)).Radius(8).Children(func() {
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Grow(1).Gap(3).Children(func() {
+						ui.Text(c, action.Name).Bold()
+						ui.Text(c, fmt.Sprintf("专注 %d 分钟 · 休息 %d 分钟", workMinutes, breakMinutes)).FontSize(12)
+					})
+					if ui.Button(c, "选择").Clicked() {
+						if w.timerRunning || w.timerPaused {
+							w.message = "当前计时正在进行，结束或重置后再切换规则。"
+						} else {
+							w.timerRuleID, w.timerName = action.ID, action.Name
+							w.timerWorkMinutes, w.timerBreakMinutes = workMinutes, breakMinutes
+							w.timerWorkInput, w.timerBreakInput = strconv.Itoa(workMinutes), strconv.Itoa(breakMinutes)
+							w.timerRemaining = time.Duration(workMinutes) * time.Minute
+							w.message = "已选择计时规则：" + action.Name
+						}
 					}
-				}
+				})
 			})
 		}
 	})
@@ -652,22 +693,89 @@ func (w *Workspace) timerPage(c *ui.Context) {
 }
 
 func (w *Workspace) today(c *ui.Context) {
-	w.showActions(c, "")
+	today := time.Now().Format("2006-01-02")
+	if today != w.todayDataDate {
+		if err := w.loadTodayData(today); err != nil {
+			w.message = "读取今日数据失败：" + err.Error()
+			w.todayDataDate = today
+		}
+	}
+	actions := mergeActionGroups(w.todayTodos, w.todayHistoryRecords, w.todayRecommendedActions)
+	w.showActionList(c, "今日数据", "", actions, true)
+}
+
+func (w *Workspace) loadTodayData(date string) error {
+	todos, _, err := w.services.SearchSourceboxActions(store.SourceboxActionSearchFilters{
+		Type: "todo", StartFrom: date, StartTo: date,
+	}, 0, 0)
+	if err != nil {
+		return err
+	}
+	history, _, err := w.services.SearchSourceboxActions(store.SourceboxActionSearchFilters{
+		Type: "record", State: "doing", RandomOrder: true,
+	}, 10, 0)
+	if err != nil {
+		return err
+	}
+	recommended, _, err := w.services.SearchSourceboxActions(store.SourceboxActionSearchFilters{
+		RecommendedTable: "action_record",
+	}, 0, 0)
+	if err != nil {
+		return err
+	}
+	w.todayTodos = todos
+	w.todayHistoryRecords = history
+	w.todayRecommendedActions = recommended
+	w.todayDataDate = date
+	return nil
+}
+
+func mergeActionGroups(groups ...[]store.SourceboxActionSummary) []store.SourceboxActionSummary {
+	actions := make([]store.SourceboxActionSummary, 0)
+	seen := make(map[string]struct{})
+	for _, group := range groups {
+		for _, action := range group {
+			if _, ok := seen[action.ID]; ok {
+				continue
+			}
+			seen[action.ID] = struct{}{}
+			actions = append(actions, action)
+		}
+	}
+	sort.SliceStable(actions, func(i, j int) bool {
+		return actions[i].Start > actions[j].Start
+	})
+	return actions
 }
 
 func (w *Workspace) booksPage(c *ui.Context) {
 	const pageSize = 15
-	filtered := filterBookRecords(w.books, w.bookQuery, w.bookCategory)
-	pageCount := (len(filtered) + pageSize - 1) / pageSize
+	searchKey := w.bookQuery + "\x00" + w.bookCategory
+	if !w.bookSearchLoaded || searchKey != w.bookSearchKey || w.bookPageNumber != w.bookSearchLoadedPage {
+		w.bookSearchKey = searchKey
+		w.bookSearchLoadedPage = w.bookPageNumber
+		w.bookSearchLoaded = true
+		results, total, err := w.services.SearchSourceboxActions(store.SourceboxActionSearchFilters{
+			Type: "book", Category: w.bookCategory, Query: w.bookQuery, SortField: "start",
+			SortFallbackToCreateTime: true,
+		}, pageSize, (w.bookPageNumber-1)*pageSize)
+		if err != nil {
+			w.bookSearchPage = nil
+			w.bookSearchTotal = 0
+			w.message = "搜索书籍记录失败：" + err.Error()
+		} else {
+			w.bookSearchPage = results
+			w.bookSearchTotal = total
+		}
+	}
+	pageCount := (w.bookSearchTotal + pageSize - 1) / pageSize
 	if pageCount == 0 {
 		pageCount = 1
 	}
 	if w.bookPageNumber > pageCount {
 		w.bookPageNumber = pageCount
 	}
-	start := (w.bookPageNumber - 1) * pageSize
-	end := min(start+pageSize, len(filtered))
-	pageBooks := filtered[start:end]
+	pageBooks := w.bookSearchPage
 
 	w.panel(c, "搜索与分类", "", func() {
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
@@ -710,18 +818,18 @@ func (w *Workspace) booksPage(c *ui.Context) {
 	})
 
 	w.panel(c, "书籍记录", "", func() {
-		if len(w.books) == 0 {
+		if w.bookSearchTotal == 0 && w.bookQuery == "" && w.bookCategory == "" {
 			ui.Text(c, "还没有书籍记录。").FontSize(13)
 			return
 		}
-		if len(filtered) == 0 {
+		if w.bookSearchTotal == 0 {
 			ui.Text(c, "没有匹配的书籍。").FontSize(13)
 			return
 		}
 		for _, record := range pageBooks {
 			book := record
-			ui.Column(c).FillWidth().Padding(14).Gap(6).
-				Border(1, ui.RGB(220, 224, 232)).Radius(10).Children(func() {
+			ui.Column(c).FillWidth().Padding(12).Gap(6).
+				Border(1, ui.RGB(225, 228, 235)).Radius(8).Children(func() {
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, book.Name).Bold().Grow(1)
 					ui.Text(c, bookCategoryLabel(book.Category)).FontSize(12)
@@ -742,7 +850,7 @@ func (w *Workspace) booksPage(c *ui.Context) {
 					}
 					if ui.Button(c, "查看详情").Clicked() {
 						w.selectedBook = &book
-						w.page = "book-detail"
+						w.bookDetailOpen = true
 					}
 				})
 			})
@@ -762,59 +870,47 @@ func (w *Workspace) booksPage(c *ui.Context) {
 	})
 }
 
-func (w *Workspace) bookDetailPage(c *ui.Context) {
+func (w *Workspace) bookDetailDialog(c *ui.Context) {
 	if w.selectedBook == nil {
-		w.panel(c, "书籍详情", "", func() {
-			ui.Text(c, "未选择书籍记录。").FontSize(13)
-			if ui.Button(c, "返回书籍").Clicked() {
-				w.page = "books"
-			}
-		})
+		ui.Text(c, "未选择书籍记录。").FontSize(13)
 		return
 	}
 	book := *w.selectedBook
-	w.panel(c, "书籍详情", "", func() {
-		if ui.Button(c, "返回书籍").Clicked() {
-			w.page = "books"
-		}
-		ui.Text(c, book.Name).FontSize(22).Bold()
-		ui.Text(c, bookCategoryLabel(book.Category)).FontSize(14)
-		for _, detail := range strings.Split(book.Remark, ";") {
-			if detail = strings.TrimSpace(detail); detail != "" {
-				ui.Text(c, detail).FontSize(14)
-			}
-		}
-		if book.Device != "" {
-			ui.Text(c, "设备："+book.Device).FontSize(13)
-		}
-		if book.Labels != "" {
-			ui.Text(c, "标签："+book.Labels).FontSize(13)
-		}
-		if book.Start != "" {
-			ui.Text(c, "开始："+book.Start).FontSize(13)
-		}
-		if book.End != "" {
-			ui.Text(c, "结束："+book.End).FontSize(13)
-		}
-		if book.CreateTime != "" {
-			ui.Text(c, "创建时间："+book.CreateTime).FontSize(13)
-		}
+	ui.Column(c).Width(720).Background(ui.RGB(255, 255, 255)).Radius(12).Children(func() {
+		ui.Scroll(c).Height(680).Children(func() {
+			ui.Column(c).FillWidth().Padding(24).Gap(12).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "书籍详情").FontSize(20).Bold().Grow(1)
+					if ui.Button(c, "关闭").Clicked() {
+						w.bookDetailOpen = false
+						w.selectedBook = nil
+					}
+				})
+				ui.Text(c, book.Name).FontSize(22).Bold()
+				ui.Text(c, bookCategoryLabel(book.Category)).FontSize(14)
+				for _, detail := range strings.Split(book.Remark, ";") {
+					if detail = strings.TrimSpace(detail); detail != "" {
+						ui.Text(c, detail).FontSize(14)
+					}
+				}
+				if book.Device != "" {
+					ui.Text(c, "设备："+book.Device).FontSize(13)
+				}
+				if book.Labels != "" {
+					ui.Text(c, "标签："+book.Labels).FontSize(13)
+				}
+				if book.Start != "" {
+					ui.Text(c, "开始："+book.Start).FontSize(13)
+				}
+				if book.End != "" {
+					ui.Text(c, "结束："+book.End).FontSize(13)
+				}
+				if book.CreateTime != "" {
+					ui.Text(c, "创建时间："+book.CreateTime).FontSize(13)
+				}
+			})
+		})
 	})
-}
-
-func filterBookRecords(books []store.SourceboxActionSummary, query, category string) []store.SourceboxActionSummary {
-	query = strings.ToLower(strings.TrimSpace(query))
-	filtered := make([]store.SourceboxActionSummary, 0, len(books))
-	for _, book := range books {
-		if book.Type != "book" || (category != "" && book.Category != category) {
-			continue
-		}
-		if query != "" && !strings.Contains(strings.ToLower(book.Name), query) {
-			continue
-		}
-		filtered = append(filtered, book)
-	}
-	return filtered
 }
 
 func bookCategoryLabel(category string) string {
@@ -836,7 +932,7 @@ func (w *Workspace) clipboardPage(c *ui.Context) {
 		}
 		ui.List(c, &w.clipboardList, len(w.clipboardEntries), func(index int) {
 			entry := w.clipboardEntries[index]
-			row := ui.Row(c).FillWidth().Gap(12).Padding(10).
+			row := ui.Row(c).FillWidth().Gap(12).Padding(12).
 				Border(1, ui.RGB(225, 228, 235)).Radius(8).Children(func() {
 				ui.Column(c).Grow(1).Gap(5).Children(func() {
 					ui.Text(c, formatClipboardTime(entry.CopiedAt)).FontSize(11)
@@ -967,7 +1063,8 @@ func (w *Workspace) module(c *ui.Context) {
 				ui.Text(c, "暂无便笺记录。").FontSize(13)
 			}
 			for _, note := range w.notes {
-				ui.Column(c).FillWidth().Gap(4).Padding(8).Children(func() {
+				ui.Column(c).FillWidth().Padding(12).Gap(6).
+					Border(1, ui.RGB(225, 228, 235)).Radius(8).Children(func() {
 					ui.Text(c, note.Content).FontSize(14)
 					date := ""
 					if note.Date != nil {
@@ -1168,24 +1265,49 @@ func (w *Workspace) executeCLITool(tool service.CLITool) {
 }
 
 func (w *Workspace) commandsPage(c *ui.Context) {
+	searchKey := strings.TrimSpace(w.commandQuery) + "\x00" + strconv.FormatBool(w.commandRecommendedOnly)
+	if searchKey != w.commandSearchKey {
+		w.commandSearchKey = searchKey
+		commands, err := w.services.SearchSourceboxCommands(w.commandQuery, w.commandRecommendedOnly)
+		if err != nil {
+			w.commandSearchResults = nil
+			w.commandSearchError = "搜索命令失败：" + err.Error()
+		} else {
+			w.commandSearchResults = commands
+			w.commandSearchError = ""
+		}
+	}
 	ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.TextInput(c, &w.commandQuery).Placeholder("搜索命令、别名、标签或备注").FillWidth()
+		if w.commandRecommendedOnly {
+			if ui.PrimaryButton(c, "推荐中").Clicked() {
+				w.commandRecommendedOnly = false
+			}
+		} else if ui.Button(c, "推荐").Clicked() {
+			w.commandRecommendedOnly = true
+		}
 		if ui.PrimaryButton(c, "添加命令").Clicked() {
 			w.openCommandEditor(nil)
 		}
 	})
 	w.panel(c, "命令", "按创建时间倒序", func() {
-		filtered := filterSourceboxCommands(w.commands, w.commandQuery)
-		if len(filtered) == 0 {
+		if w.commandSearchError != "" {
+			ui.Text(c, w.commandSearchError).FontSize(13)
+			return
+		}
+		if len(w.commandSearchResults) == 0 {
 			ui.Text(c, "没有匹配的命令。").FontSize(13)
 			return
 		}
-		for _, command := range filtered {
+		for _, command := range w.commandSearchResults {
 			command := command
 			card := ui.Column(c).FillWidth().Padding(12).Gap(6).
 				Border(1, ui.RGB(225, 228, 235)).Radius(8)
 			card.Children(func() {
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+					if w.isRecommendedCommand(sourceboxString(command.ID)) {
+						ui.Text(c, "★").FontSize(15)
+					}
 					ui.Text(c, command.Cmd).Bold().Grow(1)
 					if ui.Button(c, "编辑").Clicked() {
 						w.openCommandEditor(&command)
@@ -1208,22 +1330,6 @@ func (w *Workspace) commandsPage(c *ui.Context) {
 			}
 		}
 	})
-}
-
-func filterSourceboxCommands(commands []store.SourceboxCommand, query string) []store.SourceboxCommand {
-	query = strings.ToLower(strings.TrimSpace(query))
-	filtered := make([]store.SourceboxCommand, 0, len(commands))
-	for _, command := range commands {
-		searchable := command.Cmd + "\n" + sourceboxString(command.Alias) + "\n" +
-			strings.Join(command.Tags, " ") + "\n" + sourceboxString(command.Remark)
-		if query == "" || strings.Contains(strings.ToLower(searchable), query) {
-			filtered = append(filtered, command)
-		}
-	}
-	if query == "" && len(filtered) > 500 {
-		filtered = filtered[:500]
-	}
-	return filtered
 }
 
 func (w *Workspace) openCommandEditor(command *store.SourceboxCommand) {
@@ -1275,13 +1381,43 @@ func (w *Workspace) saveSourceboxCommand() {
 	w.commandDialogAlias = sourceboxString(saved.Alias)
 	w.commandDialogTags = strings.Join(saved.Tags, ", ")
 	w.commandDialogRemark = sourceboxString(saved.Remark)
-	commands, err := w.services.ListSourceboxCommands()
-	if err != nil {
-		w.message = "读取服务器命令失败：" + err.Error()
-		return
-	}
-	w.commands = commands
+	w.commandSearchKey = ""
 	w.message = "服务器命令已保存。"
+}
+
+func (w *Workspace) commandRecommendationButton(c *ui.Context, commandID *string) {
+	id := strings.TrimSpace(sourceboxString(commandID))
+	label := "☆ 推荐"
+	disabled := false
+	if id == "" {
+		label = "保存后推荐"
+		disabled = true
+	} else if w.isRecommendedCommand(id) {
+		label = "★ 已推荐"
+		disabled = true
+	}
+	if ui.Button(c, label).Disabled(disabled).Clicked() {
+		if err := w.services.SetSourceboxCommandRecommended(id, true); err != nil {
+			w.message = "推荐命令失败：" + err.Error()
+			return
+		}
+		recommendedIDs, err := w.services.ListRecommendedSourceboxCommandIDs()
+		if err != nil {
+			w.message = "读取推荐命令失败：" + err.Error()
+			return
+		}
+		w.recommendedCommandIDs = recommendedIDs
+		w.message = "命令已推荐。"
+	}
+}
+
+func (w *Workspace) isRecommendedCommand(commandID string) bool {
+	for _, recommendedID := range w.recommendedCommandIDs {
+		if recommendedID == commandID {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *Workspace) runSourceboxCommand() {
@@ -1407,37 +1543,40 @@ func (w *Workspace) todoPage(c *ui.Context) {
 			return
 		}
 		for _, todo := range w.todos {
-			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-				mark := "○"
-				if todo.State == "done" {
-					mark = "✓"
-				}
-				if ui.Button(c, mark).Clicked() {
-					nextState := "done"
+			ui.Column(c).FillWidth().Padding(12).Gap(6).
+				Border(1, ui.RGB(225, 228, 235)).Radius(8).Children(func() {
+				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+					mark := "○"
 					if todo.State == "done" {
-						nextState = "todo"
+						mark = "✓"
 					}
-					if err := w.services.SetTodoState(todo.ID, nextState); err != nil {
-						w.message = "更新待办失败：" + err.Error()
-					} else {
-						w.refresh()
-						w.message = "待办状态已更新；前往设置同步到服务端。"
+					if ui.Button(c, mark).Clicked() {
+						nextState := "done"
+						if todo.State == "done" {
+							nextState = "todo"
+						}
+						if err := w.services.SetTodoState(todo.ID, nextState); err != nil {
+							w.message = "更新待办失败：" + err.Error()
+						} else {
+							w.refresh()
+							w.message = "待办状态已更新；前往设置同步到服务端。"
+						}
 					}
-				}
-				details := ui.Column(c).Grow(1).Gap(3)
-				details.Children(func() {
-					ui.Text(c, todo.Name).Bold().FillWidth()
-					if todo.Remark != "" {
-						ui.Text(c, todo.Remark).FontSize(12)
+					details := ui.Column(c).Grow(1).Gap(3)
+					details.Children(func() {
+						ui.Text(c, todo.Name).Bold().FillWidth()
+						if todo.Remark != "" {
+							ui.Text(c, todo.Remark).FontSize(12)
+						}
+					})
+					if details.Clicked() {
+						w.openTodoEditor(todo.ID)
+					}
+					start := ui.Text(c, todo.Start).FontSize(12)
+					if start.Clicked() {
+						w.openTodoEditor(todo.ID)
 					}
 				})
-				if details.Clicked() {
-					w.openTodoEditor(todo.ID)
-				}
-				start := ui.Text(c, todo.Start).FontSize(12)
-				if start.Clicked() {
-					w.openTodoEditor(todo.ID)
-				}
 			})
 		}
 	})
@@ -1450,23 +1589,47 @@ func (w *Workspace) recordPage(c *ui.Context) {
 	if w.recordCategoryFilter == "" {
 		w.recordCategoryFilter = "全部"
 	}
-	categories := map[string]struct{}{}
-	for _, record := range w.records {
-		if category := strings.TrimSpace(record.Category); category != "" {
-			categories[category] = struct{}{}
+	if !w.recordCategoriesLoaded {
+		categories, err := w.services.ListSourceboxActionSearchOptions("record", "category")
+		w.recordCategoriesLoaded = true
+		if err != nil {
+			w.message = "读取任务分类失败：" + err.Error()
+		} else {
+			w.recordCategoryOptions = categories
 		}
 	}
-	categoryOptions := []string{"全部"}
-	for category := range categories {
-		categoryOptions = append(categoryOptions, category)
-	}
-	sort.Strings(categoryOptions[1:])
+	categoryOptions := append([]string{"全部"}, w.recordCategoryOptions...)
 
 	filterKey := strings.ToLower(strings.TrimSpace(w.recordQuery)) + "\x00" +
 		w.recordStateFilter + "\x00" + w.recordCategoryFilter
 	if filterKey != w.recordFilterKey {
 		w.recordFilterKey = filterKey
 		w.recordPageNumber = 1
+	}
+	if filterKey != w.recordSearchLoadedKey || w.recordPageNumber != w.recordSearchLoadedPage {
+		w.recordSearchLoadedKey = filterKey
+		w.recordSearchLoadedPage = w.recordPageNumber
+		state := ""
+		if w.recordStateFilter != "全部" {
+			state, _ = recordStateCode(w.recordStateFilter)
+		}
+		category := ""
+		if w.recordCategoryFilter != "全部" {
+			category = w.recordCategoryFilter
+		}
+		results, total, err := w.services.SearchSourceboxActions(store.SourceboxActionSearchFilters{
+			Type: "record", State: state, Category: category, Query: w.recordQuery,
+			SearchAllTextFields: true, SortField: "start", SortFallbackToCreateTime: true,
+		}, 15, (w.recordPageNumber-1)*15)
+		if err != nil {
+			w.recordSearchPage = nil
+			w.recordSearchTotal = 0
+			w.recordSearchError = "搜索任务失败：" + err.Error()
+		} else {
+			w.recordSearchPage = results
+			w.recordSearchTotal = total
+			w.recordSearchError = ""
+		}
 	}
 
 	ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
@@ -1480,45 +1643,22 @@ func (w *Workspace) recordPage(c *ui.Context) {
 	ui.Column(c).FillWidth().Padding(16).Gap(10).
 		Border(1, ui.RGB(210, 215, 225)).Radius(10).Children(func() {
 		ui.Text(c, "任务记录").FontSize(16).Bold()
-		filtered := make([]store.SourceboxActionSummary, 0)
-		query := strings.ToLower(strings.TrimSpace(w.recordQuery))
-		for _, record := range w.records {
-			if w.recordStateFilter != "全部" {
-				state, ok := recordStateCode(w.recordStateFilter)
-				if !ok || record.State != state {
-					continue
-				}
-			}
-			if w.recordCategoryFilter != "全部" && record.Category != w.recordCategoryFilter {
-				continue
-			}
-			if query != "" {
-				if strings.HasPrefix(query, "#") {
-					if !strings.Contains(strings.ToLower(record.Labels), strings.TrimPrefix(query, "#")) {
-						continue
-					}
-				} else if !strings.Contains(strings.ToLower(record.Name+"\n"+record.Remark+"\n"+
-					record.Category+"\n"+record.Labels), query) {
-					continue
-				}
-			}
-			filtered = append(filtered, record)
-		}
-
 		const pageSize = 15
-		pageCount := max(1, (len(filtered)+pageSize-1)/pageSize)
+		pageCount := max(1, (w.recordSearchTotal+pageSize-1)/pageSize)
 		if w.recordPageNumber > pageCount {
 			w.recordPageNumber = pageCount
 		}
 		if w.recordPageNumber < 1 {
 			w.recordPageNumber = 1
 		}
-		start := (w.recordPageNumber - 1) * pageSize
-		end := min(start+pageSize, len(filtered))
-		if start == end {
+		if w.recordSearchError != "" {
+			ui.Text(c, w.recordSearchError).FontSize(13)
+			return
+		}
+		if len(w.recordSearchPage) == 0 {
 			ui.Text(c, "没有匹配的任务记录。").FontSize(13)
 		}
-		for _, record := range filtered[start:end] {
+		for _, record := range w.recordSearchPage {
 			card := ui.Column(c).FillWidth().Padding(12).Gap(6).
 				Border(1, ui.RGB(225, 228, 235)).Radius(8)
 			card.Children(func() {
@@ -1550,7 +1690,7 @@ func (w *Workspace) recordPage(c *ui.Context) {
 			if ui.Button(c, "上一页").Clicked() && w.recordPageNumber > 1 {
 				w.recordPageNumber--
 			}
-			ui.Text(c, fmt.Sprintf("第 %d / %d 页 · %d 条", w.recordPageNumber, pageCount, len(filtered)))
+			ui.Text(c, fmt.Sprintf("第 %d / %d 页 · %d 条", w.recordPageNumber, pageCount, w.recordSearchTotal))
 			if ui.Button(c, "下一页").Clicked() && w.recordPageNumber < pageCount {
 				w.recordPageNumber++
 			}
@@ -1880,36 +2020,83 @@ func isErrorMessage(message string) bool {
 }
 
 func (w *Workspace) showActions(c *ui.Context, actionType string) {
-	actions := make([]store.SourceboxActionSummary, 0)
-	for _, action := range w.actions {
-		if actionType == "" || action.Type == actionType {
-			actions = append(actions, action)
-		}
-		if len(actions) == 20 {
-			break
+	actions := w.habitActions
+	if actionType != "habit" {
+		var err error
+		actions, err = w.services.ListSourceboxActions(actionType, 20)
+		if err != nil {
+			w.message = "读取行动记录失败：" + err.Error()
+			return
 		}
 	}
 	if len(actions) == 0 {
 		return
 	}
-	w.panel(c, "行动记录", "Android 行动记录", func() {
+	w.showActionList(c, "行动记录", "Android 行动记录", actions, false)
+}
+
+func (w *Workspace) showActionList(
+	c *ui.Context, title, detail string, actions []store.SourceboxActionSummary, markRecommendations bool,
+) {
+	w.panel(c, title, detail, func() {
+		if len(actions) == 0 {
+			ui.Text(c, "暂无数据。").FontSize(12)
+			return
+		}
 		for _, action := range actions {
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).Gap(3).Children(func() {
-					ui.Text(c, action.Name).Bold()
-					if action.Remark != "" {
-						ui.Text(c, action.Remark).FontSize(12)
+			ui.Column(c).FillWidth().Padding(12).Gap(6).
+				Border(1, ui.RGB(225, 228, 235)).Radius(8).Children(func() {
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+					if markRecommendations && w.isRecommendedAction(action.ID) {
+						ui.Text(c, "★").FontSize(15)
 					}
+					ui.Column(c).Grow(1).Gap(3).Children(func() {
+						ui.Text(c, action.Name).Bold()
+						if action.Remark != "" {
+							ui.Text(c, action.Remark).FontSize(12)
+						}
+					})
+					ui.Text(c, action.State).FontSize(12)
+					ui.Text(c, action.Start).FontSize(12)
 				})
-				ui.Text(c, action.State).FontSize(12)
-				ui.Text(c, action.Start).FontSize(12)
 			})
 		}
 	})
 }
 
+func (w *Workspace) recommendationButton(c *ui.Context, actionID string) {
+	label := "☆ 推荐"
+	disabled := false
+	if actionID == "" {
+		label = "保存后推荐"
+		disabled = true
+	} else if w.isRecommendedAction(actionID) {
+		label = "★ 已推荐"
+		disabled = true
+	}
+	if ui.Button(c, label).Disabled(disabled).Clicked() {
+		if err := w.services.RecommendSourceboxAction(actionID); err != nil {
+			w.message = "推荐失败：" + err.Error()
+			return
+		}
+		w.refresh()
+		if w.message == "" {
+			w.message = "已推荐到首页。"
+		}
+	}
+}
+
+func (w *Workspace) isRecommendedAction(actionID string) bool {
+	for _, recommendedID := range w.recommendedActionIDs {
+		if recommendedID == actionID {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *Workspace) settingsPage(c *ui.Context) {
-	w.panel(c, "后端连接", "兼容 Android 的 Basic Auth；用户名和密码只在本次运行期间保留。", func() {
+	w.panel(c, "后端连接", "", func() {
 		ui.TextInput(c, &w.backend).Placeholder("https://api.example.com").Label("后端根地址").FillWidth()
 		ui.TextInput(c, &w.username).Placeholder("可选").Label("用户名").FillWidth()
 		ui.TextInput(c, &w.password).Placeholder("可选").Label("密码").Password().FillWidth()
@@ -1922,14 +2109,18 @@ func (w *Workspace) settingsPage(c *ui.Context) {
 			}
 		}
 		ui.Divider(c)
-		ui.TextInput(c, &w.testPath).Placeholder("/health").Label("测试路径").FillWidth()
-		if ui.Button(c, "发送 GET 请求").Clicked() {
-			result, err := w.services.RequestBackend("GET", w.testPath, "")
+		if ui.Button(c, "检测服务状态").Clicked() {
+			w.backendStatus = ""
+			w.message = ""
+			result, err := w.services.RequestBackend("GET", "/health", "")
 			if err != nil {
 				w.message = "请求失败：" + err.Error()
 			} else {
-				w.message = fmt.Sprintf("HTTP %d\n%s", result.StatusCode, result.Body)
+				w.backendStatus = fmt.Sprintf("HTTP %d\n%s", result.StatusCode, result.Body)
 			}
+		}
+		if w.backendStatus != "" {
+			ui.Text(c, w.backendStatus).FontSize(12)
 		}
 	})
 	w.panel(c, "数据同步", "通过后端 API 同步应用数据。", func() {
@@ -1985,19 +2176,9 @@ func (w *Workspace) panel(c *ui.Context, title, detail string, body func()) {
 }
 
 func (w *Workspace) refresh() {
-	actions, err := w.services.ListSourceboxActions("", 100)
+	recommendedActionIDs, err := w.services.ListRecommendedSourceboxActionIDs()
 	if err != nil {
-		w.message = "读取行动数据失败：" + err.Error()
-		return
-	}
-	books, err := w.services.ListSourceboxActions("book", 0)
-	if err != nil {
-		w.message = "读取书籍记录失败：" + err.Error()
-		return
-	}
-	records, err := w.services.ListRecords()
-	if err != nil {
-		w.message = "读取任务记录失败：" + err.Error()
+		w.message = "读取推荐行动失败：" + err.Error()
 		return
 	}
 	todos, err := w.services.ListSourceboxActions("todo", 0)
@@ -2005,17 +2186,40 @@ func (w *Workspace) refresh() {
 		w.message = "读取待办失败：" + err.Error()
 		return
 	}
+	timerRules, err := w.services.ListSourceboxActions("timer", 0)
+	if err != nil {
+		w.message = "读取番茄钟规则失败：" + err.Error()
+		return
+	}
+	habitActions, err := w.services.ListSourceboxActions("habit", 20)
+	if err != nil {
+		w.message = "读取习惯记录失败：" + err.Error()
+		return
+	}
 	notes, err := w.services.ListSourceboxNotes(100)
 	if err != nil {
 		w.message = "读取便笺失败：" + err.Error()
 		return
 	}
-	commands, err := w.services.ListSourceboxCommands()
+	recommendedCommandIDs, err := w.services.ListRecommendedSourceboxCommandIDs()
 	if err != nil {
-		w.message = "读取服务器命令失败：" + err.Error()
+		w.message = "读取推荐命令失败：" + err.Error()
 		return
 	}
-	w.actions, w.records, w.books, w.todos, w.notes, w.commands = actions, records, books, todos, notes, commands
+	w.recommendedActionIDs = recommendedActionIDs
+	w.recommendedCommandIDs = recommendedCommandIDs
+	w.todos, w.notes = todos, notes
+	w.timerRules, w.habitActions = timerRules, habitActions
+	w.bookSearchLoaded = false
+	w.commandSearchKey = ""
+	w.recordSearchLoadedKey = ""
+	w.recordCategoriesLoaded = false
+	w.actionSearchOptionsLoaded = false
+	w.todayDataDate = ""
+	if err := w.loadTodayData(time.Now().Format("2006-01-02")); err != nil {
+		w.message = "读取今日数据失败：" + err.Error()
+		return
+	}
 	w.message = ""
 }
 

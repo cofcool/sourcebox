@@ -416,6 +416,14 @@ WHERE type='table' AND (name LIKE 'sourcebox_photo%' OR name='sourcebox_smart_al
 	if photoTables != 0 {
 		t.Fatalf("obsolete photo tables remain after migration: %d", photoTables)
 	}
+	var oldCommandRecommendationTable int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master
+WHERE type='table' AND name='sourcebox_command_recommendations'`).Scan(&oldCommandRecommendationTable); err != nil {
+		t.Fatal(err)
+	}
+	if oldCommandRecommendationTable != 0 {
+		t.Fatal("command recommendations must use sourcebox_recommendations")
+	}
 }
 
 func TestSourceboxSnapshotWithoutNotesPreservesLocalNotes(t *testing.T) {
@@ -468,6 +476,141 @@ func TestDeletedRecommendationIsStoredButNotCountedAsActive(t *testing.T) {
 	}
 	if deleted != 1 {
 		t.Fatalf("deleted marker was not persisted: %d", deleted)
+	}
+}
+
+func TestListRecommendedSourceboxActionIDsReturnsActiveActionRecommendations(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.SaveSourceboxSnapshot(SourceboxSnapshot{
+		Recommendations: []SourceboxRecommendation{
+			{ID: "recommend-1", DataID: "action-1", Table: "action_record"},
+			{ID: "recommend-2", DataID: "action-1", Table: "action_record"},
+			{ID: "recommend-deleted", DataID: "action-2", Table: "action_record", Deleted: true},
+			{ID: "recommend-other", DataID: "action-3", Table: "other_table"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ids, err := s.ListRecommendedSourceboxActionIDs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids[0] != "action-1" {
+		t.Fatalf("recommended action IDs = %v, want [action-1]", ids)
+	}
+}
+
+func TestSetAndListSourceboxCommandRecommendations(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	if err := s.SetSourceboxCommandRecommended("command-1", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSourceboxCommandRecommended("command-1", true); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := s.ListRecommendedSourceboxCommandIDs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids[0] != "command-1" {
+		t.Fatalf("recommended command IDs = %v, want [command-1]", ids)
+	}
+	var tableName, dataID string
+	if err := s.db.QueryRow(`SELECT table_name,data_id FROM sourcebox_recommendations
+WHERE id='local-command-recommendation:command-1'`).Scan(&tableName, &dataID); err != nil {
+		t.Fatal(err)
+	}
+	if tableName != "command_record" || dataID != "command-1" {
+		t.Fatalf("command recommendation table/data = %q/%q", tableName, dataID)
+	}
+
+	if err := s.SetSourceboxCommandRecommended("command-1", false); err != nil {
+		t.Fatal(err)
+	}
+	ids, err = s.ListRecommendedSourceboxCommandIDs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 0 {
+		t.Fatalf("recommended command IDs after removal = %v, want none", ids)
+	}
+}
+
+func TestFullRecommendationSyncPreservesLocalCommandRecommendations(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.SetSourceboxCommandRecommended("command-1", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveSourceboxRecommendation(SourceboxRecommendation{
+		ID: "server-recommendation", DataID: "action-1", Table: "action_record",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.ApplySourceboxSnapshot(SourceboxSnapshot{}, nil, map[string]bool{
+		"recommendations": true,
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+	commandIDs, err := s.ListRecommendedSourceboxCommandIDs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(commandIDs) != 1 || commandIDs[0] != "command-1" {
+		t.Fatalf("command recommendations after full sync = %v", commandIDs)
+	}
+	actionIDs, err := s.ListRecommendedSourceboxActionIDs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(actionIDs) != 0 {
+		t.Fatalf("stale server recommendations after full sync = %v", actionIDs)
+	}
+}
+
+func TestMigratesLegacyCommandRecommendationTable(t *testing.T) {
+	dataDir := t.TempDir()
+	legacyDB, err := sql.Open("sqlite", filepath.Join(dataDir, "app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacyDB.Exec(`CREATE TABLE sourcebox_command_recommendations(command_id TEXT PRIMARY KEY)`); err != nil {
+		legacyDB.Close()
+		t.Fatal(err)
+	}
+	if _, err := legacyDB.Exec(`INSERT INTO sourcebox_command_recommendations(command_id) VALUES('legacy-command')`); err != nil {
+		legacyDB.Close()
+		t.Fatal(err)
+	}
+	if err := legacyDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ids, err := s.ListRecommendedSourceboxCommandIDs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids[0] != "legacy-command" {
+		t.Fatalf("migrated command recommendations = %v", ids)
 	}
 }
 

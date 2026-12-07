@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/example/thesourcebox-desktop/internal/store"
 )
 
 func TestLoadArgumentsAndBuildTerminalCommand(t *testing.T) {
@@ -33,14 +35,27 @@ printf '%s\n' "$@"
 		arguments[1].DefaultValue != "" {
 		t.Fatalf("loaded CLI arguments = %+v", arguments)
 	}
-	command, err := (&Services{}).CLIToolCommand(
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+	services := New(db)
+	if err := services.SetSourceboxCLIPath(executable); err != nil {
+		t.Fatal(err)
+	}
+	command, err := services.CLIToolCommand(
 		CLITool{ID: "converts", Arguments: arguments},
 		map[string]string{"cmd": "md5", "in": "literal $(touch should-not-run)"},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(command) != 4 || command[0] != "sourcebox" || command[1] != "--tool=converts" ||
+	if len(command) != 4 || command[0] != executable || command[1] != "--tool=converts" ||
 		command[2] != "--cmd=md5" || command[3] != "--in=literal $(touch should-not-run)" {
 		t.Fatalf("terminal command = %#v", command)
 	}
@@ -54,6 +69,72 @@ func TestKnownCLIToolIDsAreStaticAndUnknownArgumentRequestsAreRejected(t *testin
 	if _, err := readCLIToolArguments("missing-sourcebox", "unknown"); err == nil ||
 		!strings.Contains(err.Error(), "unknown CLI tool") {
 		t.Fatalf("unknown tool error = %v", err)
+	}
+}
+
+func TestSourceboxCLIPathConfigurationAndPATHFallback(t *testing.T) {
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+	services := New(db)
+
+	binDir := t.TempDir()
+	executable := filepath.Join(binDir, "sourcebox")
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+	if err := services.SetSourceboxCLIPath(executable); err != nil {
+		t.Fatal(err)
+	}
+	configured, err := services.SourceboxCLIPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if configured != executable {
+		t.Fatalf("configured path = %q, want %q", configured, executable)
+	}
+	if err := services.SetSourceboxCLIPath(filepath.Join(binDir, "missing")); err == nil {
+		t.Fatal("expected invalid executable path to fail")
+	}
+	if err := services.SetSourceboxCLIPath(""); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := services.resolveSourceboxCLI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved != executable {
+		t.Fatalf("PATH fallback = %q, want %q", resolved, executable)
+	}
+}
+
+func TestResolveSourceboxCLIPathExpandsHome(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test uses a POSIX executable script")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	binDir := filepath.Join(home, "bin")
+	if err := os.MkdirAll(binDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	executable := filepath.Join(binDir, "sourcebox")
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := resolveExecutablePath("~/bin/sourcebox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved != executable {
+		t.Fatalf("expanded path = %q, want %q", resolved, executable)
 	}
 }
 

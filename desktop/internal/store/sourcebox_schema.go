@@ -164,6 +164,21 @@ CREATE TABLE IF NOT EXISTS sourcebox_pending_actions (
   create_time TEXT,
   update_time TEXT
 );
+CREATE TABLE IF NOT EXISTS sourcebox_pending_habits (
+  pending_id INTEGER PRIMARY KEY NOT NULL,
+  id TEXT,
+  action_id TEXT NOT NULL,
+  category TEXT NOT NULL,
+  note TEXT,
+  unit TEXT,
+  freq_num INTEGER,
+  freq_den INTEGER,
+  question TEXT,
+  target_value INTEGER,
+  target_type TEXT,
+  create_time TEXT,
+  update_time TEXT
+);
 CREATE TABLE IF NOT EXISTS sourcebox_pending_action_comments (
   pending_id INTEGER PRIMARY KEY NOT NULL,
   id TEXT NOT NULL,

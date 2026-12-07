@@ -288,6 +288,7 @@ func (s *Store) ClearDatabase() error {
 		"sourcebox_sync_state",
 		"sourcebox_pending_changes",
 		"sourcebox_pending_actions",
+		"sourcebox_pending_habits",
 		"sourcebox_pending_action_comments",
 		"sourcebox_pending_checklists",
 	}

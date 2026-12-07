@@ -23,12 +23,15 @@ type Workspace struct {
 	page                      string
 	message                   string
 	syncMessage               string
+	startupSyncStarted        bool
 	lastErrorToast            string
 	windowTitle               string
 	backend                   string
 	username                  string
 	password                  string
 	backendStatus             string
+	sourceboxCLIPath          string
+	sourceboxCLIPathLoaded    bool
 	cliToolIDs                []string
 	cliToolArguments          map[string][]service.CLIToolArgument
 	cliToolArgumentsLoaded    map[string]bool
@@ -100,6 +103,24 @@ type Workspace struct {
 	todos                     []store.SourceboxActionSummary
 	timerRules                []store.SourceboxActionSummary
 	habitActions              []store.SourceboxActionSummary
+	habitQuery                string
+	habitState                string
+	habitSearchKey            string
+	habitRecords              []store.SourceboxHabitRecord
+	habitSearchError          string
+	habitDialogOpen           bool
+	habitDialogRecord         store.SourceboxHabitRecord
+	habitDialogName           string
+	habitDialogNote           string
+	habitDialogCategory       string
+	habitDialogQuestion       string
+	habitDialogUnit           string
+	habitDialogFrequencyNum   string
+	habitDialogFrequencyDen   string
+	habitDialogTargetValue    string
+	habitDialogTargetType     string
+	habitValueInputs          map[string]string
+	habitStatsPeriod          string
 	mainWindow                *mygo.Window
 	appQuitting               bool
 	todoTitle                 string
@@ -231,6 +252,7 @@ func (w *Workspace) SetMainWindow(window *mygo.Window) {
 			}
 		}
 	})
+	w.syncOnStartup()
 }
 
 func (w *Workspace) SetClipboardManager(manager *ClipboardManager) {
@@ -489,6 +511,7 @@ func (w *Workspace) View(c *ui.Context) {
 			})
 		})
 	})
+	w.habitEditorModal(c)
 	persistentModal(c, &w.commandDialogOpen, func() {
 		ui.Column(c).Width(1120).Padding(22).Gap(14).
 			Background(ui.RGB(255, 255, 255)).Radius(12).Children(func() {
@@ -1088,7 +1111,7 @@ func (w *Workspace) module(c *ui.Context) {
 	var description string
 	switch w.page {
 	case "habits":
-		description = "查看习惯记录。"
+		description = "追踪每日习惯，查看近期完成情况并管理习惯目标。"
 	case "notes":
 		description = "查看便笺。"
 	case "server-tools":
@@ -1097,7 +1120,7 @@ func (w *Workspace) module(c *ui.Context) {
 	ui.Text(c, description).FontSize(14)
 	switch w.page {
 	case "habits":
-		w.showActions(c, "habit")
+		w.habitPage(c)
 	case "notes":
 		w.panel(c, "便笺列表", "", func() {
 			if len(w.notes) == 0 {
@@ -2164,6 +2187,36 @@ func (w *Workspace) settingsPage(c *ui.Context) {
 			ui.Text(c, w.backendStatus).FontSize(12)
 		}
 	})
+	if !w.sourceboxCLIPathLoaded {
+		path, err := w.services.SourceboxCLIPath()
+		w.sourceboxCLIPathLoaded = true
+		if err != nil {
+			w.message = "读取 Sourcebox 命令路径失败：" + err.Error()
+		} else {
+			w.sourceboxCLIPath = path
+		}
+	}
+	w.panel(c, "Sourcebox 命令", "可填写可执行文件路径；留空时从 PATH 搜索。", func() {
+		ui.TextInput(c, &w.sourceboxCLIPath).
+			Placeholder("/home/user/.local/bin/sourcebox 或 ~/bin/sourcebox").FillWidth()
+		if ui.PrimaryButton(c, "保存命令路径").Clicked() {
+			if err := w.services.SetSourceboxCLIPath(w.sourceboxCLIPath); err != nil {
+				w.message = "保存 Sourcebox 命令路径失败：" + err.Error()
+			} else {
+				path, err := w.services.SourceboxCLIPath()
+				if err != nil {
+					w.message = "读取已保存的 Sourcebox 命令路径失败：" + err.Error()
+				} else {
+					w.sourceboxCLIPath = path
+					if path == "" {
+						w.message = "命令路径已清除，将从 PATH 搜索 sourcebox。"
+					} else {
+						w.message = "Sourcebox 命令路径已保存。"
+					}
+				}
+			}
+		}
+	})
 	w.panel(c, "数据同步", "通过后端 API 同步应用数据。", func() {
 		if w.syncMessage != "" {
 			ui.Text(c, w.syncMessage).FontSize(13)
@@ -2254,6 +2307,7 @@ func (w *Workspace) refresh() {
 	w.bookSearchLoaded = false
 	w.commandSearchKey = ""
 	w.recordSearchLoadedKey = ""
+	w.habitSearchKey = ""
 	w.recordCategoriesLoaded = false
 	w.actionSearchOptionsLoaded = false
 	w.timerDailyStatsLoaded = false
@@ -2273,6 +2327,34 @@ func (w *Workspace) sync() {
 	}
 	w.refresh()
 	w.syncMessage = fmt.Sprintf("增量同步完成：%d 条行动。", counts.Actions)
+}
+
+func (w *Workspace) syncOnStartup() {
+	if w.startupSyncStarted {
+		return
+	}
+	w.startupSyncStarted = true
+	w.syncMessage = "正在进行启动同步…"
+	window := w.mainWindow
+	go func() {
+		counts, err := w.services.SyncSourceboxData()
+		if window == nil {
+			return
+		}
+		window.Update(func() {
+			if err != nil {
+				w.syncMessage = "启动同步失败：" + err.Error()
+				w.message = w.syncMessage
+				return
+			}
+			w.refresh()
+			if w.message != "" {
+				w.syncMessage = "同步完成，但刷新本地数据失败：" + w.message
+				return
+			}
+			w.syncMessage = fmt.Sprintf("启动同步完成：%d 条行动。", counts.Actions)
+		})
+	}()
 }
 
 func (w *Workspace) fullSync() {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/example/thesourcebox-desktop/internal/store"
 )
@@ -44,10 +45,33 @@ func (s *Services) syncSourceboxData(forceFull bool) (store.SourceboxCounts, err
 		if err != nil {
 			return store.SourceboxCounts{}, fmt.Errorf("read Sourcebox sync cursors: %w", err)
 		}
+		needsHabitBackfill, err := s.store.SourceboxHabitDefinitionsNeedSync()
+		if err != nil {
+			return store.SourceboxCounts{}, fmt.Errorf("check local habit definitions: %w", err)
+		}
+		if needsHabitBackfill {
+			cursors["actions"] = ""
+		}
 	}
 	var snapshot store.SourceboxSnapshot
 	if err := s.getBackendJSON(exportPath("/action/exportAll", cursors["actions"]), &snapshot.Actions); err != nil {
 		return store.SourceboxCounts{}, err
+	}
+	for i := range snapshot.Actions {
+		exported := &snapshot.Actions[i]
+		if exported.Record.Type != "habit" {
+			continue
+		}
+		var habit store.SourceboxHabitRecord
+		path := "/action/habit/" + url.PathEscape(exported.Record.ID)
+		if err := s.getBackendJSON(path, &habit); err != nil {
+			return store.SourceboxCounts{}, fmt.Errorf("load habit %s: %w", exported.Record.ID, err)
+		}
+		if habit.Habit.Category == "" {
+			return store.SourceboxCounts{}, fmt.Errorf("load habit %s: response is missing its definition", exported.Record.ID)
+		}
+		exported.Habit = &habit.Habit
+		exported.Checklists = habit.Checklists
 	}
 	if err := s.getBackendJSON(exportPath("/cmd/exportAll", cursors["commands"]), &snapshot.Commands); err != nil {
 		return store.SourceboxCounts{}, err
@@ -108,6 +132,28 @@ func (s *Services) pushSourceboxChange(change store.SourceboxPendingChange) erro
 		method, path, body = "POST", "/action", string(encoded)
 	case "action/delete":
 		method, path = "DELETE", "/action/"+url.PathEscape(change.EntityID)
+	case "action/habit-save":
+		if change.Action == nil || change.Habit == nil {
+			return fmt.Errorf("pending habit save %d is missing action or habit fields", change.ID)
+		}
+		encoded, err := json.Marshal(store.SourceboxHabitRecord{
+			Action: *change.Action, Habit: *change.Habit,
+		})
+		if err != nil {
+			return fmt.Errorf("encode habit: %w", err)
+		}
+		method, path, body = "POST", "/action/habit", string(encoded)
+	case "action/habit-delete":
+		method, path = "DELETE", "/action/habit/"+url.PathEscape(change.EntityID)
+	case "action/habit-value":
+		if change.Checklist == nil {
+			return fmt.Errorf("pending habit value %d is missing checklist fields", change.ID)
+		}
+		encoded, err := json.Marshal(change.Checklist)
+		if err != nil {
+			return fmt.Errorf("encode habit value: %w", err)
+		}
+		method, path, body = "POST", "/action/habit/"+url.PathEscape(change.EntityID), string(encoded)
 	case "action-comment/save":
 		if change.Comment == nil {
 			return fmt.Errorf("pending action comment save %d is missing comment fields", change.ID)
@@ -312,6 +358,92 @@ func (s *Services) ListSourceboxActionSearchOptions(actionType, field string) ([
 	return s.store.ListSourceboxActionSearchOptions(actionType, field)
 }
 
+func (s *Services) ListSourceboxHabits(query, state string) ([]store.SourceboxHabitRecord, error) {
+	return s.store.ListSourceboxHabits(strings.TrimSpace(query), state)
+}
+
+func (s *Services) GetSourceboxHabit(actionID string) (store.SourceboxHabitRecord, error) {
+	record, err := s.store.GetSourceboxHabitRecord(actionID)
+	if err != nil {
+		return store.SourceboxHabitRecord{}, fmt.Errorf("load habit: %w", err)
+	}
+	return record, nil
+}
+
+func (s *Services) SaveSourceboxHabit(record store.SourceboxHabitRecord) error {
+	record.Action.Name = strings.TrimSpace(record.Action.Name)
+	if record.Action.Name == "" {
+		return errors.New("habit name is required")
+	}
+	if record.Habit.Category != "check" && record.Habit.Category != "value" {
+		return errors.New("habit category must be check or value")
+	}
+	if record.Habit.FreqNum == nil || *record.Habit.FreqNum < 1 ||
+		record.Habit.FreqDen == nil || *record.Habit.FreqDen < 1 {
+		return errors.New("habit frequency values must be positive integers")
+	}
+	if record.Habit.Category == "value" {
+		if record.Habit.TargetValue == nil {
+			return errors.New("value habit requires a target")
+		}
+		if record.Habit.TargetType == nil ||
+			(*record.Habit.TargetType != "AtLeast" && *record.Habit.TargetType != "AtMost") {
+			return errors.New("value habit target type must be AtLeast or AtMost")
+		}
+	}
+	now := time.Now().Format("2006-01-02 15:04:05")
+	if record.Action.ID == "" {
+		record.Action.ID = newID()
+		record.Action.CreateTime = stringPointer(now)
+		record.Action.Start = stringPointer(now)
+		record.Action.State = "doing"
+	}
+	record.Action.Type = "habit"
+	record.Action.Category = stringPointer(record.Habit.Category)
+	note := strings.TrimSpace(sourceboxOptionalString(record.Habit.Note))
+	record.Action.Remark = optionalStringPointer(note)
+	record.Action.UpdateTime = stringPointer(now)
+	if record.Action.CreateTime == nil {
+		record.Action.CreateTime = stringPointer(now)
+	}
+	if record.Action.Start == nil {
+		record.Action.Start = stringPointer(now)
+	}
+	record.Habit.ID = stringPointer(record.Action.ID)
+	record.Habit.ActionID = stringPointer(record.Action.ID)
+	record.Habit.Note = optionalStringPointer(note)
+	if record.Habit.Category == "check" {
+		record.Habit.Unit = nil
+		record.Habit.TargetValue = nil
+		record.Habit.TargetType = nil
+	} else {
+		record.Habit.Question = nil
+	}
+	record.Habit.CreateTime = firstNonNilString(record.Habit.CreateTime, record.Action.CreateTime)
+	record.Habit.UpdateTime = stringPointer(now)
+	return s.store.EnqueueSourceboxHabitSave(record)
+}
+
+func (s *Services) SaveSourceboxHabitValue(actionID string, value int) error {
+	if strings.TrimSpace(actionID) == "" {
+		return errors.New("habit ID is required")
+	}
+	if _, err := s.store.EnqueueSourceboxHabitValue(actionID, value); err != nil {
+		return fmt.Errorf("save habit value: %w", err)
+	}
+	return nil
+}
+
+func (s *Services) DeleteSourceboxHabit(actionID string) error {
+	if strings.TrimSpace(actionID) == "" {
+		return errors.New("habit ID is required")
+	}
+	if err := s.store.EnqueueSourceboxHabitDelete(actionID); err != nil {
+		return fmt.Errorf("delete habit: %w", err)
+	}
+	return nil
+}
+
 func (s *Services) ListRecommendedSourceboxActionIDs() ([]string, error) {
 	return s.store.ListRecommendedSourceboxActionIDs()
 }
@@ -410,4 +542,20 @@ func backendResponseError(path string, statusCode int, responseBody string) erro
 		body = body[:300] + "..."
 	}
 	return fmt.Errorf("request %s returned HTTP %d: %s", path, statusCode, body)
+}
+
+func sourceboxOptionalString(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func firstNonNilString(values ...*string) *string {
+	for _, value := range values {
+		if value != nil {
+			return value
+		}
+	}
+	return nil
 }

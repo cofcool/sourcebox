@@ -135,6 +135,12 @@ type SourceboxHabit struct {
 	UpdateTime  *string `json:"updateTime"`
 }
 
+type SourceboxHabitRecord struct {
+	Action     SourceboxAction      `json:"action"`
+	Habit      SourceboxHabit       `json:"habit"`
+	Checklists []SourceboxChecklist `json:"checkLists"`
+}
+
 type SourceboxActionType struct {
 	ID         string  `json:"id"`
 	Name       string  `json:"name"`

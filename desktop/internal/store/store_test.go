@@ -155,6 +155,75 @@ func TestSourceboxSnapshotMapsAndroidFieldsToSQLite(t *testing.T) {
 	}
 }
 
+func TestSourceboxHabitPendingChangesAreQueryableAndCompletable(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	now := "2026-03-01 09:00:00"
+	frequencyNum, frequencyDen := 1, 7
+	record := SourceboxHabitRecord{
+		Action: SourceboxAction{
+			ID: "habit-1", Name: "Morning walk", Type: "habit", State: "doing",
+			Start: &now, CreateTime: &now,
+		},
+		Habit: SourceboxHabit{
+			Category: "check", FreqNum: &frequencyNum, FreqDen: &frequencyDen,
+		},
+	}
+	if err := s.EnqueueSourceboxHabitSave(record); err != nil {
+		t.Fatal(err)
+	}
+	habits, err := s.ListSourceboxHabits("walk", "doing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(habits) != 1 || habits[0].Action.ID != "habit-1" || habits[0].Habit.Category != "check" {
+		t.Fatalf("active habits = %+v", habits)
+	}
+
+	if _, err := s.EnqueueSourceboxHabitValue("habit-1", 1); err != nil {
+		t.Fatal(err)
+	}
+	changes, err := s.SourceboxPendingChanges()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes) != 2 || changes[0].Operation != "habit-save" ||
+		changes[1].Operation != "habit-value" || changes[1].Checklist == nil ||
+		changes[1].Checklist.Current != 1 {
+		t.Fatalf("habit pending changes = %+v", changes)
+	}
+
+	archived := record
+	archived.Action.State = "cancel"
+	if err := s.EnqueueSourceboxHabitSave(archived); err != nil {
+		t.Fatal(err)
+	}
+	habits, err = s.ListSourceboxHabits("", "cancel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(habits) != 1 || habits[0].Action.State != "cancel" {
+		t.Fatalf("archived habits = %+v", habits)
+	}
+
+	for _, change := range changes {
+		if err := s.CompleteSourceboxChange(change); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finalChanges, err := s.SourceboxPendingChanges()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(finalChanges) != 1 || finalChanges[0].Operation != "habit-save" {
+		t.Fatalf("remaining habit changes = %+v", finalChanges)
+	}
+}
+
 func TestSourceboxCommandsCanBeListedAndUpdated(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "data"))
 	if err != nil {

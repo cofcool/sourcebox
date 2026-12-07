@@ -2,9 +2,13 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -35,7 +39,86 @@ func KnownCLIToolIDs() []string {
 }
 
 func (s *Services) CLIToolArguments(toolID string) ([]CLIToolArgument, error) {
-	return readCLIToolArguments(sourceboxCLIExecutable, toolID)
+	executable, err := s.resolveSourceboxCLI()
+	if err != nil {
+		return nil, err
+	}
+	return readCLIToolArguments(executable, toolID)
+}
+
+func (s *Services) SourceboxCLIPath() (string, error) {
+	path, err := s.store.GetConfig("cli.sourcebox.path")
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read Sourcebox CLI path: %w", err)
+	}
+	return path, nil
+}
+
+func (s *Services) SetSourceboxCLIPath(path string) error {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		if err := s.store.DeleteConfig("cli.sourcebox.path"); err != nil {
+			return fmt.Errorf("clear Sourcebox CLI path: %w", err)
+		}
+		return nil
+	}
+	resolved, err := resolveExecutablePath(path)
+	if err != nil {
+		return fmt.Errorf("Sourcebox CLI path: %w", err)
+	}
+	if err := s.store.SetConfig("cli.sourcebox.path", resolved); err != nil {
+		return fmt.Errorf("save Sourcebox CLI path: %w", err)
+	}
+	return nil
+}
+
+func (s *Services) resolveSourceboxCLI() (string, error) {
+	configuredPath, err := s.SourceboxCLIPath()
+	if err != nil {
+		return "", err
+	}
+	configured := strings.TrimSpace(configuredPath)
+	if configured == "" {
+		path, err := exec.LookPath(sourceboxCLIExecutable)
+		if err != nil {
+			return "", fmt.Errorf("find Sourcebox CLI %q in PATH: %w", sourceboxCLIExecutable, err)
+		}
+		return path, nil
+	}
+	path, err := resolveExecutablePath(configured)
+	if err != nil {
+		return "", fmt.Errorf("find configured Sourcebox CLI %q: %w", configured, err)
+	}
+	return path, nil
+}
+
+func resolveExecutablePath(path string) (string, error) {
+	if strings.HasPrefix(path, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("resolve home directory: %w", err)
+		}
+		path = filepath.Join(home, filepath.FromSlash(strings.TrimPrefix(path, "~/")))
+	}
+	resolved, err := exec.LookPath(path)
+	if err != nil {
+		return "", err
+	}
+	absolute, err := filepath.Abs(resolved)
+	if err != nil {
+		return "", fmt.Errorf("resolve absolute path: %w", err)
+	}
+	info, err := os.Stat(absolute)
+	if err != nil {
+		return "", err
+	}
+	if info.IsDir() {
+		return "", errors.New("path points to a directory")
+	}
+	return absolute, nil
 }
 
 func readCLIToolArguments(executable, toolID string) ([]CLIToolArgument, error) {
@@ -83,7 +166,11 @@ func (s *Services) CLIToolCommand(tool CLITool, values map[string]string) ([]str
 	if err != nil {
 		return nil, err
 	}
-	return append([]string{sourceboxCLIExecutable}, args...), nil
+	executable, err := s.resolveSourceboxCLI()
+	if err != nil {
+		return nil, err
+	}
+	return append([]string{executable}, args...), nil
 }
 
 func (s *Services) CLIToolCommandPreview(tool CLITool, values map[string]string) (string, error) {

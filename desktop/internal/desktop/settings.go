@@ -11,12 +11,20 @@ import (
 type Settings struct {
 	services         *service.Services
 	backendURL       string
+	sourceboxCLIPath string
 	message          string
 	clearConfirmOpen bool
 }
 
 func NewSettings(s *service.Services) *Settings {
-	return &Settings{services: s, backendURL: s.BackendURL()}
+	settings := &Settings{services: s, backendURL: s.BackendURL()}
+	path, err := s.SourceboxCLIPath()
+	if err != nil {
+		settings.message = "Load Sourcebox CLI path failed: " + err.Error()
+	} else {
+		settings.sourceboxCLIPath = path
+	}
+	return settings
 }
 
 func (s *Settings) View(c *ui.Context) {
@@ -36,6 +44,28 @@ func (s *Settings) View(c *ui.Context) {
 		}
 		if s.message != "" {
 			ui.Text(c, s.message).FontSize(13)
+		}
+		ui.Divider(c)
+		ui.Text(c, "Sourcebox CLI").FontSize(16).Bold()
+		ui.Text(c, "Set the executable path used by CLI tools. Leave empty to search PATH.").FontSize(13)
+		ui.TextInput(c, &s.sourceboxCLIPath).
+			Placeholder("/home/user/.local/bin/sourcebox").Label("Sourcebox executable").Width(520)
+		if ui.PrimaryButton(c, "Save CLI path").Clicked() {
+			if err := s.services.SetSourceboxCLIPath(s.sourceboxCLIPath); err != nil {
+				s.message = "Save CLI path failed: " + err.Error()
+			} else {
+				savedPath, err := s.services.SourceboxCLIPath()
+				if err != nil {
+					s.message = "Read saved CLI path failed: " + err.Error()
+					return
+				}
+				s.sourceboxCLIPath = savedPath
+				if s.sourceboxCLIPath == "" {
+					s.message = "CLI path cleared. Sourcebox will be searched in PATH."
+				} else {
+					s.message = "Sourcebox CLI path saved."
+				}
+			}
 		}
 		ui.Divider(c)
 		ui.Text(c, "Data sync").FontSize(16).Bold()

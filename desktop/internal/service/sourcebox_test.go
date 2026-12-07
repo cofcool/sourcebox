@@ -75,6 +75,67 @@ func TestSyncSourceboxDataUsesSessionCredentialsAndPersistsExports(t *testing.T)
 	}
 }
 
+func TestSyncBackfillsAndDisplaysHabitDefinitions(t *testing.T) {
+	actionExportCursor := "2026-12-06 09:00:00"
+	actionExportRequestedWithoutCursor := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/action/exportAll":
+			actionExportRequestedWithoutCursor = r.URL.Query().Get("updateTime") == ""
+			fmt.Fprint(w, `[{"record":{"id":"h1","name":"Reading","type":"habit","state":"doing"},"comments":[],"checklists":[]}]`)
+		case "/action/habit/h1":
+			fmt.Fprint(w, `{"action":{"id":"h1","name":"Reading","type":"habit","state":"doing"},"habit":{"id":"h1","actionId":"h1","category":"check","freqNum":1,"freqDen":7},"checkLists":[{"id":"h1:2026-12-07","actionId":"h1","content":"1-7","current":1,"createTime":"2026-12-07 08:00:00"}]}`)
+		case "/cmd/exportAll":
+			fmt.Fprint(w, `[]`)
+		case "/action/types":
+			fmt.Fprint(w, `{"types":[],"states":""}`)
+		case "/action/recommend":
+			fmt.Fprint(w, `[]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	db, err := store.Open(filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.ApplySourceboxSnapshot(store.SourceboxSnapshot{
+		Actions: []store.SourceboxExport{{
+			Record: store.SourceboxAction{ID: "h1", Name: "Reading", Type: "habit", State: "doing"},
+		}},
+	}, map[string]string{"actions": actionExportCursor}, map[string]bool{"actions": true}, false); err != nil {
+		t.Fatal(err)
+	}
+
+	services := New(db)
+	if err := services.SetBackendCredentials(server.URL, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	counts, err := services.SyncSourceboxData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !actionExportRequestedWithoutCursor {
+		t.Fatal("expected a full actions export to backfill previously missed habit definitions")
+	}
+	if counts.Habits != 1 {
+		t.Fatalf("habit count after sync = %d, want 1", counts.Habits)
+	}
+	habits, err := services.ListSourceboxHabits("", "doing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(habits) != 1 || habits[0].Action.Name != "Reading" ||
+		habits[0].Habit.Category != "check" || len(habits[0].Checklists) != 1 ||
+		habits[0].Checklists[0].Current != 1 {
+		t.Fatalf("synced active habits = %+v", habits)
+	}
+}
+
 func TestSyncSourceboxDataUsesCursorsAndMergesIncrementalExports(t *testing.T) {
 	requestCounts := map[string]int{}
 	queries := map[string][]string{}

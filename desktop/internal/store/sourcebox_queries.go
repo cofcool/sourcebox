@@ -22,6 +22,8 @@ type SourceboxActionSearchFilters struct {
 	SortField                string
 	SortAscending            bool
 	SortFallbackToCreateTime bool
+	SortHabitIndex           bool
+	RequireHabitDefinition   bool
 	RandomOrder              bool
 }
 
@@ -35,20 +37,20 @@ const effectiveSourceboxActionsCTE = `
 WITH latest_action_change AS (
   SELECT entity_id, MAX(id) AS pending_id
   FROM sourcebox_pending_changes
-  WHERE entity='action'
+  WHERE entity='action' AND operation IN ('save','delete','habit-save','habit-delete')
   GROUP BY entity_id
 ),
 effective_actions AS (
   SELECT a.id, a.name, a.type, a.state, a.category, a.labels, a.remark,
-    a.start_at, a.end_at, a.duration, a.device, a.create_time
+    a.start_at, a.end_at, a.duration, a.device, a.create_time, a.action_index
   FROM sourcebox_actions a
   LEFT JOIN latest_action_change l ON l.entity_id=a.id
   WHERE l.pending_id IS NULL
   UNION ALL
   SELECT p.id, p.name, p.type, p.state, p.category, p.labels, p.remark,
-    p.start_at, p.end_at, p.duration, p.device, p.create_time
+    p.start_at, p.end_at, p.duration, p.device, p.create_time, p.action_index
   FROM latest_action_change l
-  JOIN sourcebox_pending_changes c ON c.id=l.pending_id AND c.operation='save'
+  JOIN sourcebox_pending_changes c ON c.id=l.pending_id AND c.operation IN ('save','habit-save')
   JOIN sourcebox_pending_actions p ON p.pending_id=c.id
 )
 `
@@ -102,9 +104,13 @@ func (s *Store) validatePendingSourceboxActionChanges() error {
 	err := s.db.QueryRow(`SELECT c.id,c.entity_id,c.operation
 FROM sourcebox_pending_changes c
 LEFT JOIN sourcebox_pending_actions p ON p.pending_id=c.id
+LEFT JOIN sourcebox_pending_habits h ON h.pending_id=c.id
+LEFT JOIN sourcebox_pending_checklists k ON k.pending_id=c.id
 WHERE c.entity='action' AND (
-  c.operation NOT IN ('save','delete') OR
-  (c.operation='save' AND (p.pending_id IS NULL OR p.id!=c.entity_id))
+  c.operation NOT IN ('save','delete','habit-save','habit-delete','habit-value') OR
+  (c.operation IN ('save','habit-save','habit-delete') AND (p.pending_id IS NULL OR p.id!=c.entity_id)) OR
+  (c.operation='habit-save' AND h.pending_id IS NULL) OR
+  (c.operation='habit-value' AND k.pending_id IS NULL)
 )
 ORDER BY c.id LIMIT 1`).Scan(&pendingID, &entityID, &operation)
 	if err == sql.ErrNoRows {
@@ -113,7 +119,7 @@ ORDER BY c.id LIMIT 1`).Scan(&pendingID, &entityID, &operation)
 	if err != nil {
 		return err
 	}
-	if operation == "save" {
+	if operation == "save" || operation == "habit-save" || operation == "habit-delete" {
 		return fmt.Errorf("pending action save %d (%s) has invalid action fields", pendingID, entityID)
 	}
 	return fmt.Errorf("unsupported pending operation action/%s", operation)
@@ -146,6 +152,55 @@ ORDER BY `+field, args...)
 		options = append(options, option)
 	}
 	return options, rows.Err()
+}
+
+func (s *Store) ListSourceboxHabits(query, state string) ([]SourceboxHabitRecord, error) {
+	actions, _, err := s.SearchSourceboxActions(SourceboxActionSearchFilters{
+		Type: "habit", State: state, Query: query, SortHabitIndex: true,
+		RequireHabitDefinition: true,
+	}, 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	habits := make([]SourceboxHabitRecord, 0, len(actions))
+	for _, action := range actions {
+		record, err := s.GetSourceboxHabitRecord(action.ID)
+		if err != nil {
+			return nil, err
+		}
+		habits = append(habits, record)
+	}
+	return habits, nil
+}
+
+func (s *Store) SourceboxHabitDefinitionsNeedSync() (bool, error) {
+	var missing bool
+	err := s.db.QueryRow(`SELECT EXISTS (
+SELECT 1 FROM sourcebox_actions a
+WHERE a.type='habit' AND NOT EXISTS (
+  SELECT 1 FROM sourcebox_habits h WHERE h.action_id=a.id
+)
+)`).Scan(&missing)
+	return missing, err
+}
+
+func (s *Store) GetSourceboxHabitRecord(actionID string) (SourceboxHabitRecord, error) {
+	action, err := s.GetSourceboxAction(actionID)
+	if err != nil {
+		return SourceboxHabitRecord{}, err
+	}
+	if action.Type != "habit" {
+		return SourceboxHabitRecord{}, fmt.Errorf("action %q is not a habit", actionID)
+	}
+	habit, err := readSourceboxHabit(s.db, actionID)
+	if err != nil {
+		return SourceboxHabitRecord{}, fmt.Errorf("load habit definition %q: %w", actionID, err)
+	}
+	checklists, err := s.ListSourceboxChecklists(actionID)
+	if err != nil {
+		return SourceboxHabitRecord{}, err
+	}
+	return SourceboxHabitRecord{Action: action, Habit: habit, Checklists: checklists}, nil
 }
 
 func (s *Store) ListSourceboxTimerDailyStatistics(actionID string) ([]SourceboxTimerDailyStatistic, error) {
@@ -318,12 +373,22 @@ WHERE r.table_name=? AND r.data_id=effective_actions.id AND r.deleted=0
 )`)
 		args = append(args, filters.RecommendedTable)
 	}
+	if filters.RequireHabitDefinition {
+		where = append(where, `EXISTS (
+SELECT 1 FROM sourcebox_habits h WHERE h.action_id=effective_actions.id
+)`)
+	}
 	return where, args
 }
 
 func sourceboxActionSearchOrder(filters SourceboxActionSearchFilters) string {
 	if filters.RandomOrder {
 		return "RANDOM()"
+	}
+	if filters.SortHabitIndex {
+		return `CASE WHEN TRIM(COALESCE(action_index,''))='' THEN 1 ELSE 0 END,
+CASE WHEN TRIM(COALESCE(action_index,'')) GLOB '[0-9]*' THEN CAST(action_index AS INTEGER) END,
+action_index COLLATE NOCASE,name COLLATE NOCASE,id`
 	}
 	direction := "DESC"
 	if filters.SortAscending {
@@ -338,6 +403,26 @@ func sourceboxActionSearchOrder(filters SourceboxActionSearchFilters) string {
 	}
 	return "CASE WHEN TRIM(COALESCE(" + primary + ",''))='' THEN 1 ELSE 0 END, " +
 		primary + " " + direction + ", " + secondary + " DESC, id"
+}
+
+func readSourceboxHabit(db *sql.DB, actionID string) (SourceboxHabit, error) {
+	var habit SourceboxHabit
+	var id, foundActionID, note, unit, question, targetType, createTime, updateTime sql.NullString
+	var freqNum, freqDen, targetValue sql.NullInt64
+	err := db.QueryRow(`SELECT id,action_id,category,note,unit,freq_num,freq_den,question,target_value,target_type,
+create_time,update_time FROM sourcebox_habits WHERE action_id=? ORDER BY create_time DESC LIMIT 1`,
+		actionID).Scan(&id, &foundActionID, &habit.Category, &note, &unit, &freqNum, &freqDen,
+		&question, &targetValue, &targetType, &createTime, &updateTime)
+	if err != nil {
+		return habit, err
+	}
+	habit.ID, habit.ActionID = nullableString(id), nullableString(foundActionID)
+	habit.Note, habit.Unit, habit.Question = nullableString(note), nullableString(unit), nullableString(question)
+	habit.TargetType, habit.CreateTime, habit.UpdateTime = nullableString(targetType),
+		nullableString(createTime), nullableString(updateTime)
+	habit.FreqNum, habit.FreqDen, habit.TargetValue =
+		nullableInt(freqNum), nullableInt(freqDen), nullableInt(targetValue)
+	return habit, nil
 }
 
 func scanSourceboxActionSummaries(rows *sql.Rows) ([]SourceboxActionSummary, error) {

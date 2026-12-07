@@ -93,6 +93,7 @@ func (w *Workspace) habitCard(c *ui.Context, record store.SourceboxHabitRecord) 
 				} else {
 					w.habitSearchKey = ""
 					w.message = "习惯状态已更新；前往设置同步到服务端。"
+					w.syncAfterSave("习惯状态")
 				}
 			}
 		})
@@ -344,6 +345,7 @@ func (w *Workspace) saveHabitEditor() {
 	w.habitDialogOpen = false
 	w.habitSearchKey = ""
 	w.message = "习惯已保存；前往设置同步到服务端。"
+	w.syncAfterSave("习惯")
 }
 
 func (w *Workspace) saveHabitValue(actionID string, value int) {
@@ -354,6 +356,7 @@ func (w *Workspace) saveHabitValue(actionID string, value int) {
 	w.habitSearchKey = ""
 	w.habitValueInputs[actionID] = ""
 	w.message = "今日习惯记录已保存；前往设置同步到服务端。"
+	w.syncAfterSave("习惯记录")
 }
 
 func habitValueOnDate(record store.SourceboxHabitRecord, date string) (int, bool) {

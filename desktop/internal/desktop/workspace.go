@@ -289,7 +289,6 @@ func (w *Workspace) View(c *ui.Context) {
 				ui.SidebarItem(c, "timer", nil, "番茄钟")
 				ui.SidebarItem(c, "books", nil, "书籍")
 				ui.SidebarItem(c, "commands", nil, "命令管理")
-				ui.SidebarItem(c, "server-tools", nil, "服务端工具")
 				ui.SidebarItem(c, "clipboard", nil, "剪贴板")
 				ui.SidebarItem(c, "text-editor", nil, "文本编辑")
 				ui.SidebarItem(c, "action-search", nil, "搜索")
@@ -393,6 +392,7 @@ func (w *Workspace) View(c *ui.Context) {
 					w.todoDialogOpen = false
 					w.refresh()
 					w.message = "待办已更新；前往设置同步到服务端。"
+					w.syncAfterSave("待办")
 				}
 				w.recommendationButton(c, w.todoDialogID)
 				if ui.Button(c, "取消").Clicked() {
@@ -623,8 +623,6 @@ func (w *Workspace) pageTitle() string {
 		return "番茄钟"
 	case "notes":
 		return "便笺"
-	case "server-tools":
-		return "服务端工具"
 	case "settings":
 		return "设置"
 	default:
@@ -1114,8 +1112,6 @@ func (w *Workspace) module(c *ui.Context) {
 		description = "追踪每日习惯，查看近期完成情况并管理习惯目标。"
 	case "notes":
 		description = "查看便笺。"
-	case "server-tools":
-		description = "查看服务端工具。"
 	}
 	ui.Text(c, description).FontSize(14)
 	switch w.page {
@@ -1447,6 +1443,7 @@ func (w *Workspace) saveSourceboxCommand() {
 	w.commandDialogRemark = sourceboxString(saved.Remark)
 	w.commandSearchKey = ""
 	w.message = "服务器命令已保存。"
+	w.syncAfterSave("服务器命令")
 }
 
 func (w *Workspace) commandRecommendationButton(c *ui.Context, commandID *string) {
@@ -1472,6 +1469,7 @@ func (w *Workspace) commandRecommendationButton(c *ui.Context, commandID *string
 		}
 		w.recommendedCommandIDs = recommendedIDs
 		w.message = "命令已推荐。"
+		w.syncAfterSave("命令推荐")
 	}
 }
 
@@ -1598,6 +1596,7 @@ func (w *Workspace) todoPage(c *ui.Context) {
 				w.todoTitle, w.todoRemark = "", ""
 				w.refresh()
 				w.message = "待办已保存；前往设置同步到服务端。"
+				w.syncAfterSave("待办")
 			}
 		}
 	})
@@ -1624,6 +1623,7 @@ func (w *Workspace) todoPage(c *ui.Context) {
 						} else {
 							w.refresh()
 							w.message = "待办状态已更新；前往设置同步到服务端。"
+							w.syncAfterSave("待办状态")
 						}
 					}
 					details := ui.Column(c).Grow(1).Gap(3)
@@ -1857,6 +1857,7 @@ func (w *Workspace) saveRecord() {
 	w.recordDialogOpen = false
 	w.refresh()
 	w.message = "任务已保存；前往设置同步到服务端。"
+	w.syncAfterSave("任务")
 }
 
 func (w *Workspace) recordDetails(c *ui.Context) {
@@ -1881,6 +1882,7 @@ func (w *Workspace) recordDetails(c *ui.Context) {
 			w.recordChecklistName, w.recordChecklistLast = "", ""
 			w.loadRecordDetails()
 			w.message = "Checklist 已保存；前往设置同步到服务端。"
+			w.syncAfterSave("Checklist")
 		}
 	})
 	if len(w.recordDialogChecklists) == 0 {
@@ -1904,6 +1906,7 @@ func (w *Workspace) recordDetails(c *ui.Context) {
 				} else {
 					w.loadRecordDetails()
 					w.message = "Checklist 已删除；前往设置同步到服务端。"
+					w.syncAfterSave("Checklist")
 				}
 			}
 		})
@@ -1918,6 +1921,7 @@ func (w *Workspace) recordDetails(c *ui.Context) {
 			w.recordCommentInput = ""
 			w.loadRecordDetails()
 			w.message = "回复已添加；前往设置同步到服务端。"
+			w.syncAfterSave("回复")
 		}
 	}
 	ui.Row(c).Gap(8).Children(func() {
@@ -1961,6 +1965,7 @@ func (w *Workspace) saveChecklist(checklist store.SourceboxChecklist) {
 	}
 	w.loadRecordDetails()
 	w.message = "Checklist 已更新；前往设置同步到服务端。"
+	w.syncAfterSave("Checklist")
 }
 
 func (w *Workspace) openTodoEditor(id string) {
@@ -2147,6 +2152,7 @@ func (w *Workspace) recommendationButton(c *ui.Context, actionID string) {
 		if w.message == "" {
 			w.message = "已推荐到首页。"
 		}
+		w.syncAfterSave("推荐")
 	}
 }
 
@@ -2329,6 +2335,30 @@ func (w *Workspace) sync() {
 	w.syncMessage = fmt.Sprintf("增量同步完成：%d 条行动。", counts.Actions)
 }
 
+func (w *Workspace) syncAfterSave(operation string) {
+	window := w.mainWindow
+	w.syncMessage = "正在进行保存后增量同步…"
+	go func() {
+		counts, err := w.services.SyncSourceboxData()
+		if window == nil {
+			return
+		}
+		window.Update(func() {
+			if err != nil {
+				w.syncMessage = "保存后增量同步失败：" + err.Error()
+				w.message = w.syncMessage
+				return
+			}
+			w.refresh()
+			if w.message != "" {
+				w.syncMessage = "保存后同步完成，但刷新本地数据失败：" + w.message
+				return
+			}
+			w.syncMessage = fmt.Sprintf("%s保存后增量同步完成：%d 条行动。", operation, counts.Actions)
+		})
+	}()
+}
+
 func (w *Workspace) syncOnStartup() {
 	if w.startupSyncStarted {
 		return
@@ -2483,6 +2513,7 @@ func (w *Workspace) saveTimerRule(startAfterSave bool) {
 			w.setTimerMinutes(workMinutes, breakMinutes)
 			w.refresh()
 			w.message = "计时规则已保存。"
+			w.syncAfterSave("计时规则")
 			if startAfterSave {
 				w.beginTimerPhase(true, time.Duration(workMinutes)*time.Minute)
 			}
@@ -2612,6 +2643,7 @@ func (w *Workspace) saveCurrentTimerPhase() {
 			if w.timerDailyStatsRuleID == id {
 				w.timerDailyStatsLoaded = false
 			}
+			w.syncAfterSave(phaseLabel(phase) + "计时记录")
 		})
 	}()
 }

@@ -1,6 +1,7 @@
 # 2026-12-07
 
 * Desktop App
+* optimize Android, Web
 
 # 2026-11-26
 

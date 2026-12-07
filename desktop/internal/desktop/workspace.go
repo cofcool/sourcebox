@@ -159,6 +159,10 @@ type Workspace struct {
 	timerGeneration           uint64
 	timerCycles               int
 	timerSaving               bool
+	timerDailyStats           []store.SourceboxTimerDailyStatistic
+	timerDailyStatsRuleID     string
+	timerDailyStatsLoaded     bool
+	timerDailyStatsError      string
 	restOverlay               *mygo.Window
 }
 
@@ -606,6 +610,7 @@ func (w *Workspace) pageTitle() string {
 }
 
 func (w *Workspace) timerPage(c *ui.Context) {
+	w.loadTimerDailyStatistics()
 	w.panel(c, "番茄钟规则", "在下方设置桌面计时", func() {
 		for _, action := range w.timerRules {
 			workMinutes, breakMinutes, ok := parseTimerRule(action.Remark)
@@ -690,6 +695,42 @@ func (w *Workspace) timerPage(c *ui.Context) {
 			ui.Text(c, "正在保存计时规则…").FontSize(12)
 		}
 	})
+	w.panel(c, "每日统计", "", func() {
+		if w.timerDailyStatsError != "" {
+			ui.Text(c, w.timerDailyStatsError).FontSize(13)
+			return
+		}
+		if len(w.timerDailyStats) == 0 {
+			ui.Text(c, "暂无记录").FontSize(13)
+			return
+		}
+		for _, statistic := range w.timerDailyStats {
+			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, statistic.Date).Grow(1)
+				ui.Text(c, "专注 "+formatTimerMinutes(statistic.WorkMinutes)+
+					" · 休息 "+formatTimerMinutes(statistic.BreakMinutes)).FontSize(12)
+			})
+		}
+	})
+}
+
+func (w *Workspace) loadTimerDailyStatistics() {
+	if w.timerDailyStatsLoaded && w.timerDailyStatsRuleID == w.timerRuleID {
+		return
+	}
+	w.timerDailyStatsLoaded = true
+	w.timerDailyStatsRuleID = w.timerRuleID
+	w.timerDailyStats = nil
+	w.timerDailyStatsError = ""
+	if w.timerRuleID == "" {
+		return
+	}
+	statistics, err := w.services.TimerDailyStatistics(w.timerRuleID)
+	if err != nil {
+		w.timerDailyStatsError = "读取计时统计失败：" + err.Error()
+		return
+	}
+	w.timerDailyStats = statistics
 }
 
 func (w *Workspace) today(c *ui.Context) {
@@ -2215,6 +2256,7 @@ func (w *Workspace) refresh() {
 	w.recordSearchLoadedKey = ""
 	w.recordCategoriesLoaded = false
 	w.actionSearchOptionsLoaded = false
+	w.timerDailyStatsLoaded = false
 	w.todayDataDate = ""
 	if err := w.loadTodayData(time.Now().Format("2006-01-02")); err != nil {
 		w.message = "读取今日数据失败：" + err.Error()
@@ -2476,12 +2518,19 @@ func (w *Workspace) saveCurrentTimerPhase() {
 		elapsed = duration
 	}
 	id := w.timerRuleID
+	window := w.mainWindow
 	go func() {
 		if err := w.services.SaveTimerPhase(id, phase, elapsed, ruleMinutes); err != nil {
-			w.mainWindow.Update(func() {
+			window.Update(func() {
 				w.message = fmt.Sprintf("保存%s阶段记录失败：%s", phaseLabel(phase), err)
 			})
+			return
 		}
+		window.Update(func() {
+			if w.timerDailyStatsRuleID == id {
+				w.timerDailyStatsLoaded = false
+			}
+		})
 	}()
 }
 
@@ -2559,6 +2608,13 @@ func parseTimerRule(remark string) (int, int, bool) {
 func formatTimerRemaining(remaining time.Duration) string {
 	seconds := int((remaining + time.Second - 1) / time.Second)
 	return fmt.Sprintf("%02d:%02d", seconds/60, seconds%60)
+}
+
+func formatTimerMinutes(minutes int64) string {
+	if minutes >= 60 {
+		return fmt.Sprintf("%d小时%d分钟", minutes/60, minutes%60)
+	}
+	return fmt.Sprintf("%d 分钟", minutes)
 }
 
 func phaseLabel(phase string) string {

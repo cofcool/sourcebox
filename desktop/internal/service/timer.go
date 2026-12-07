@@ -36,6 +36,14 @@ func (s *Services) TimerSettings() (int, int, error) {
 	return workMinutes, breakMinutes, nil
 }
 
+func (s *Services) TimerDailyStatistics(actionID string) ([]store.SourceboxTimerDailyStatistic, error) {
+	statistics, err := s.store.ListSourceboxTimerDailyStatistics(actionID)
+	if err != nil {
+		return nil, fmt.Errorf("load timer daily statistics: %w", err)
+	}
+	return statistics, nil
+}
+
 func (s *Services) SaveTimerRule(id, name string, workMinutes, breakMinutes int) (store.SourceboxAction, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {

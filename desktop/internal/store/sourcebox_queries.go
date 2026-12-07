@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -22,6 +23,12 @@ type SourceboxActionSearchFilters struct {
 	SortAscending            bool
 	SortFallbackToCreateTime bool
 	RandomOrder              bool
+}
+
+type SourceboxTimerDailyStatistic struct {
+	Date         string
+	WorkMinutes  int64
+	BreakMinutes int64
 }
 
 const effectiveSourceboxActionsCTE = `
@@ -139,6 +146,67 @@ ORDER BY `+field, args...)
 		options = append(options, option)
 	}
 	return options, rows.Err()
+}
+
+func (s *Store) ListSourceboxTimerDailyStatistics(actionID string) ([]SourceboxTimerDailyStatistic, error) {
+	if strings.TrimSpace(actionID) == "" {
+		return []SourceboxTimerDailyStatistic{}, nil
+	}
+	action, err := s.GetSourceboxAction(actionID)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return []SourceboxTimerDailyStatistic{}, nil
+		}
+		return nil, err
+	}
+	if action.Type != "timer" || !validSourceboxTimerRule(action.Remark) {
+		return []SourceboxTimerDailyStatistic{}, nil
+	}
+
+	rows, err := s.db.Query(`SELECT substr(create_time,1,10),
+SUM(CASE WHEN content='work' THEN current_value ELSE 0 END),
+SUM(CASE WHEN content='break' THEN current_value ELSE 0 END)
+FROM sourcebox_checklists
+WHERE action_id=? AND content IN ('work','break')
+AND create_time IS NOT NULL AND TRIM(create_time)!=''
+GROUP BY substr(create_time,1,10)
+ORDER BY substr(create_time,1,10) DESC`, actionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	statistics := make([]SourceboxTimerDailyStatistic, 0)
+	for rows.Next() {
+		var statistic SourceboxTimerDailyStatistic
+		if err := rows.Scan(&statistic.Date, &statistic.WorkMinutes, &statistic.BreakMinutes); err != nil {
+			return nil, err
+		}
+		statistics = append(statistics, statistic)
+	}
+	return statistics, rows.Err()
+}
+
+func validSourceboxTimerRule(remark *string) bool {
+	if remark == nil {
+		return false
+	}
+	values := make(map[string]int)
+	for _, field := range strings.Split(*remark, ";") {
+		key, value, ok := strings.Cut(field, ":")
+		if !ok {
+			continue
+		}
+		minutes, err := strconv.Atoi(strings.TrimSpace(value))
+		if err == nil {
+			values[strings.TrimSpace(key)] = minutes
+		}
+	}
+	for _, key := range []string{"work", "break"} {
+		if values[key] < 1 || values[key] > 240 {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Store) SearchSourceboxCommands(query string, recommendedOnly bool) ([]SourceboxCommand, error) {

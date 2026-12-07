@@ -195,3 +195,55 @@ func TestSearchSourceboxCommandsFiltersAndUsesRecommendationTable(t *testing.T) 
 		t.Fatalf("recommended command search = %+v, want command-002", recommended)
 	}
 }
+
+func TestListSourceboxTimerDailyStatisticsMatchesAndroidGrouping(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	ruleRemark := "work:25;break:5"
+	invalidRemark := "work:0;break:5"
+	snapshot := SourceboxSnapshot{Actions: []SourceboxExport{
+		{Record: SourceboxAction{ID: "timer-rule", Name: "Focus", Type: "timer", Remark: &ruleRemark},
+			Checklists: []SourceboxChecklist{
+				{ID: "work-1", ActionID: "timer-rule", Content: "work", Current: 25, CreateTime: stringPointer("2026-12-07 08:00:00")},
+				{ID: "work-2", ActionID: "timer-rule", Content: "work", Current: 15, CreateTime: stringPointer("2026-12-07 09:00:00")},
+				{ID: "break-1", ActionID: "timer-rule", Content: "break", Current: 10, CreateTime: stringPointer("2026-12-07 09:30:00")},
+				{ID: "work-old", ActionID: "timer-rule", Content: "work", Current: 20, CreateTime: stringPointer("2026-12-06 08:00:00")},
+				{ID: "other", ActionID: "timer-rule", Content: "other", Current: 100, CreateTime: stringPointer("2026-12-07 10:00:00")},
+				{ID: "invalid-checklist", ActionID: "invalid-rule", Content: "work", Current: 60, CreateTime: stringPointer("2026-12-07 11:00:00")},
+			}},
+		{Record: SourceboxAction{ID: "invalid-rule", Name: "Other", Type: "timer", Remark: &invalidRemark}},
+		{Record: SourceboxAction{ID: "not-a-rule", Name: "Action", Type: "record", Remark: &ruleRemark}},
+	}}
+	if err := s.SaveSourceboxSnapshot(snapshot); err != nil {
+		t.Fatal(err)
+	}
+
+	statistics, err := s.ListSourceboxTimerDailyStatistics("timer-rule")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(statistics) != 2 {
+		t.Fatalf("daily statistics = %+v, want two dates", statistics)
+	}
+	if statistics[0].Date != "2026-12-07" || statistics[0].WorkMinutes != 40 ||
+		statistics[0].BreakMinutes != 10 {
+		t.Fatalf("today statistics = %+v", statistics[0])
+	}
+	if statistics[1].Date != "2026-12-06" || statistics[1].WorkMinutes != 20 ||
+		statistics[1].BreakMinutes != 0 {
+		t.Fatalf("previous-day statistics = %+v", statistics[1])
+	}
+	for _, invalidID := range []string{"invalid-rule", "not-a-rule", "missing"} {
+		invalidStats, err := s.ListSourceboxTimerDailyStatistics(invalidID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(invalidStats) != 0 {
+			t.Errorf("statistics for %q = %+v, want none", invalidID, invalidStats)
+		}
+	}
+}

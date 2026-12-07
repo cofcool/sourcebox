@@ -31,7 +31,25 @@ func TestFormatTimerRemainingRoundsUp(t *testing.T) {
 	if got := formatTimerRemaining(1500 * time.Millisecond); got != "00:02" {
 		t.Fatalf("formatTimerRemaining(1.5s) = %q, want 00:02", got)
 	}
+
 	if got := formatTimerRemaining(0); got != "00:00" {
 		t.Fatalf("formatTimerRemaining(0) = %q, want 00:00", got)
+	}
+}
+
+func TestFormatTimerMinutesMatchesAndroidDisplay(t *testing.T) {
+	tests := []struct {
+		minutes int64
+		want    string
+	}{
+		{minutes: 0, want: "0 分钟"},
+		{minutes: 45, want: "45 分钟"},
+		{minutes: 60, want: "1小时0分钟"},
+		{minutes: 125, want: "2小时5分钟"},
+	}
+	for _, tt := range tests {
+		if got := formatTimerMinutes(tt.minutes); got != tt.want {
+			t.Errorf("formatTimerMinutes(%d) = %q, want %q", tt.minutes, got, tt.want)
+		}
 	}
 }

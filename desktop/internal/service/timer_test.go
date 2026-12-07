@@ -105,6 +105,13 @@ func TestSaveTimerRuleAndPhaseLocallyWhenOffline(t *testing.T) {
 	if counts.Actions != 1 || counts.Checklists != 1 {
 		t.Fatalf("timer rule and phase were not saved locally: %+v", counts)
 	}
+	statistics, err := services.TimerDailyStatistics(action.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(statistics) != 1 || statistics[0].BreakMinutes != 2 || statistics[0].WorkMinutes != 0 {
+		t.Fatalf("timer daily statistics = %+v, want 2 break minutes today", statistics)
+	}
 }
 
 func TestSaveTimerRuleRejectsInvalidDurations(t *testing.T) {

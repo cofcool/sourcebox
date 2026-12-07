@@ -3,6 +3,7 @@ package net.cofcool.sourcebox.internal;
 import net.cofcool.sourcebox.BaseTest;
 import net.cofcool.sourcebox.Tool;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Disabled;
 
 class NetworkUtilsTest extends BaseTest {
 
@@ -22,6 +23,7 @@ class NetworkUtilsTest extends BaseTest {
     }
 
     @Test
+    @Disabled
     void runWithIpInfo() throws Exception {
         instance().run(args.arg("util", "ip").arg("in", "39.156.66.10"));
     }

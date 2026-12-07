@@ -1,0 +1,8 @@
+{
+  "name": "TheSourceBox",
+  "slug": "thesourcebox",
+  "identifier": "net.cofcool.sourcebox.desktop",
+  "version": "0.1.0",
+  "copyright": "© 2026 TheSourceBox",
+  "out": "build"
+}

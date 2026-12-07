@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,6 +40,18 @@ type Workspace struct {
 	cliToolRunID            uint64
 	cliToolTerminalID       string
 	cliTerminal             *terminal.Terminal
+	commands                []store.SourceboxCommand
+	commandQuery            string
+	commandDialogOpen       bool
+	commandDialog           store.SourceboxCommand
+	commandDialogCommand    string
+	commandDialogAlias      string
+	commandDialogTags       string
+	commandDialogRemark     string
+	commandTerminal         *terminal.Terminal
+	commandTerminalRunning  bool
+	commandTerminalStatus   string
+	commandTerminalRunID    uint64
 	textEditor              textEditorState
 	clipboardManager        *ClipboardManager
 	clipboardEntries        []store.ClipboardEntry
@@ -174,6 +187,11 @@ func (w *Workspace) SetMainWindow(window *mygo.Window) {
 				log.Printf("close embedded CLI terminal: %v", err)
 			}
 		}
+		if w.commandTerminal != nil {
+			if err := w.commandTerminal.Close(); err != nil {
+				log.Printf("close command management terminal: %v", err)
+			}
+		}
 	})
 }
 
@@ -187,6 +205,12 @@ func (w *Workspace) SetClipboardEntries(entries []store.ClipboardEntry) {
 
 func (w *Workspace) SetMessage(message string) {
 	w.message = message
+}
+
+func persistentModal(c *ui.Context, open *bool, fn func()) {
+	if ui.Modal(c, open, fn).Dismissed() {
+		*open = true
+	}
 }
 
 func (w *Workspace) View(c *ui.Context) {
@@ -204,6 +228,7 @@ func (w *Workspace) View(c *ui.Context) {
 				ui.SidebarItem(c, "tasks", nil, "任务")
 				ui.SidebarItem(c, "timer", nil, "番茄钟")
 				ui.SidebarItem(c, "books", nil, "书籍")
+				ui.SidebarItem(c, "commands", nil, "命令管理")
 				ui.SidebarItem(c, "server-tools", nil, "服务端工具")
 				ui.SidebarItem(c, "clipboard", nil, "剪贴板")
 				ui.SidebarItem(c, "text-editor", nil, "文本编辑")
@@ -233,6 +258,8 @@ func (w *Workspace) View(c *ui.Context) {
 						w.recordPage(c)
 					case "books":
 						w.booksPage(c)
+					case "commands":
+						w.commandsPage(c)
 					case "book-detail":
 						w.bookDetailPage(c)
 					case "clipboard":
@@ -261,7 +288,7 @@ func (w *Workspace) View(c *ui.Context) {
 			Title: "操作失败", Description: w.message, Type: "error",
 		})
 	}
-	ui.Modal(c, &w.todoDialogOpen, func() {
+	persistentModal(c, &w.todoDialogOpen, func() {
 		ui.Column(c).Width(560).Padding(24).Gap(14).
 			Background(ui.RGB(255, 255, 255)).Radius(12).Children(func() {
 			ui.Text(c, "编辑待办").FontSize(20).Bold()
@@ -312,7 +339,7 @@ func (w *Workspace) View(c *ui.Context) {
 			})
 		})
 	})
-	ui.Modal(c, &w.clearDatabaseDialogOpen, func() {
+	persistentModal(c, &w.clearDatabaseDialogOpen, func() {
 		ui.Column(c).Width(500).Padding(24).Gap(14).
 			Background(ui.RGB(255, 255, 255)).Radius(12).Children(func() {
 			ui.Text(c, "清空本地数据库？").FontSize(20).Bold()
@@ -330,7 +357,7 @@ func (w *Workspace) View(c *ui.Context) {
 			})
 		})
 	})
-	ui.Modal(c, &w.clipboardEditOpen, func() {
+	persistentModal(c, &w.clipboardEditOpen, func() {
 		ui.Column(c).Width(640).Padding(24).Gap(14).
 			Background(ui.RGB(255, 255, 255)).Radius(12).Children(func() {
 			ui.Text(c, "编辑剪贴板内容").FontSize(20).Bold()
@@ -345,7 +372,7 @@ func (w *Workspace) View(c *ui.Context) {
 			})
 		})
 	})
-	ui.Modal(c, &w.clipboardClearOpen, func() {
+	persistentModal(c, &w.clipboardClearOpen, func() {
 		ui.Column(c).Width(480).Padding(24).Gap(14).
 			Background(ui.RGB(255, 255, 255)).Radius(12).Children(func() {
 			ui.Text(c, "清除全部剪贴板历史？").FontSize(20).Bold()
@@ -360,7 +387,7 @@ func (w *Workspace) View(c *ui.Context) {
 			})
 		})
 	})
-	ui.Modal(c, &w.recordDialogOpen, func() {
+	persistentModal(c, &w.recordDialogOpen, func() {
 		ui.Column(c).Width(720).Background(ui.RGB(255, 255, 255)).Radius(12).Children(func() {
 			ui.Scroll(c).Height(680).Children(func() {
 				ui.Column(c).FillWidth().Padding(24).Gap(12).Children(func() {
@@ -421,6 +448,72 @@ func (w *Workspace) View(c *ui.Context) {
 			})
 		})
 	})
+	persistentModal(c, &w.commandDialogOpen, func() {
+		ui.Column(c).Width(1120).Padding(22).Gap(14).
+			Background(ui.RGB(255, 255, 255)).Radius(12).Children(func() {
+			title := "编辑命令"
+			if w.commandDialog.ID == nil {
+				title = "添加命令"
+			}
+			ui.Text(c, title).FontSize(20).Bold()
+			ui.Row(c).FillWidth().Gap(16).Children(func() {
+				ui.Column(c).Width(440).Gap(10).Children(func() {
+					ui.Column(c).Gap(5).Children(func() {
+						ui.Text(c, "命令内容").FontSize(13).Bold()
+						ui.TextArea(c, &w.commandDialogCommand).Height(180).FillWidth()
+					})
+					ui.Column(c).Gap(5).Children(func() {
+						ui.Text(c, "别名").FontSize(13).Bold()
+						ui.TextInput(c, &w.commandDialogAlias).Placeholder("@alias").FillWidth()
+					})
+					ui.Column(c).Gap(5).Children(func() {
+						ui.Text(c, "标签（逗号分隔）").FontSize(13).Bold()
+						ui.TextInput(c, &w.commandDialogTags).Placeholder("#标签, #另一个").FillWidth()
+					})
+					ui.Column(c).Gap(5).Children(func() {
+						ui.Text(c, "备注").FontSize(13).Bold()
+						ui.TextArea(c, &w.commandDialogRemark).Height(100).FillWidth()
+					})
+					ui.Row(c).Gap(10).Children(func() {
+						runLabel := "执行"
+						if w.commandTerminalRunning {
+							runLabel = "执行中…"
+						}
+						if ui.PrimaryButton(c, runLabel).Disabled(w.commandTerminalRunning).Clicked() {
+							w.runSourceboxCommand()
+						}
+						if ui.Button(c, "保存").Clicked() {
+							w.saveSourceboxCommand()
+						}
+						if ui.Button(c, "取消").Clicked() {
+							w.closeCommandEditor()
+						}
+					})
+				})
+				ui.Column(c).Grow(1).MinWidth(0).Padding(12).Gap(10).
+					Border(1, ui.RGB(210, 215, 225)).Radius(10).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "执行终端").FontSize(16).Bold().Grow(1)
+						if ui.Button(c, "Ctrl+C 终止").Disabled(!w.commandTerminalRunning).Clicked() {
+							if w.commandTerminal != nil {
+								w.commandTerminal.Send([]byte{3})
+							}
+						}
+					})
+					if w.commandTerminalStatus != "" {
+						ui.Text(c, w.commandTerminalStatus).FontSize(12)
+					}
+					if w.commandTerminal != nil {
+						terminal.View(c, w.commandTerminal).FillWidth().Height(540)
+					} else {
+						ui.Column(c).FillWidth().Height(540).Center().Children(func() {
+							ui.Text(c, "点击“执行”后在此运行命令。").FontSize(13)
+						})
+					}
+				})
+			})
+		})
+	})
 }
 
 func (w *Workspace) shouldShowErrorToast() bool {
@@ -450,6 +543,8 @@ func (w *Workspace) pageTitle() string {
 		return "任务"
 	case "books":
 		return "书籍记录"
+	case "commands":
+		return "命令管理"
 	case "book-detail":
 		if w.selectedBook != nil {
 			return w.selectedBook.Name
@@ -1070,6 +1165,208 @@ func (w *Workspace) executeCLITool(tool service.CLITool) {
 		return
 	}
 	w.cliTerminal = term
+}
+
+func (w *Workspace) commandsPage(c *ui.Context) {
+	ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.TextInput(c, &w.commandQuery).Placeholder("搜索命令、别名、标签或备注").FillWidth()
+		if ui.PrimaryButton(c, "添加命令").Clicked() {
+			w.openCommandEditor(nil)
+		}
+	})
+	w.panel(c, "命令", "按创建时间倒序", func() {
+		filtered := filterSourceboxCommands(w.commands, w.commandQuery)
+		if len(filtered) == 0 {
+			ui.Text(c, "没有匹配的命令。").FontSize(13)
+			return
+		}
+		for _, command := range filtered {
+			command := command
+			card := ui.Column(c).FillWidth().Padding(12).Gap(6).
+				Border(1, ui.RGB(225, 228, 235)).Radius(8)
+			card.Children(func() {
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, command.Cmd).Bold().Grow(1)
+					if ui.Button(c, "编辑").Clicked() {
+						w.openCommandEditor(&command)
+					}
+				})
+				ui.Row(c).FillWidth().Gap(12).Children(func() {
+					if alias := sourceboxString(command.Alias); alias != "" {
+						ui.Text(c, alias).FontSize(12)
+					}
+					if len(command.Tags) != 0 {
+						ui.Text(c, strings.Join(command.Tags, " ")).FontSize(12)
+					}
+				})
+				if remark := sourceboxString(command.Remark); remark != "" {
+					ui.Text(c, remark).FontSize(12)
+				}
+			})
+			if card.Clicked() {
+				w.openCommandEditor(&command)
+			}
+		}
+	})
+}
+
+func filterSourceboxCommands(commands []store.SourceboxCommand, query string) []store.SourceboxCommand {
+	query = strings.ToLower(strings.TrimSpace(query))
+	filtered := make([]store.SourceboxCommand, 0, len(commands))
+	for _, command := range commands {
+		searchable := command.Cmd + "\n" + sourceboxString(command.Alias) + "\n" +
+			strings.Join(command.Tags, " ") + "\n" + sourceboxString(command.Remark)
+		if query == "" || strings.Contains(strings.ToLower(searchable), query) {
+			filtered = append(filtered, command)
+		}
+	}
+	if query == "" && len(filtered) > 500 {
+		filtered = filtered[:500]
+	}
+	return filtered
+}
+
+func (w *Workspace) openCommandEditor(command *store.SourceboxCommand) {
+	if command == nil {
+		w.commandDialog = store.SourceboxCommand{}
+		w.commandDialogCommand = ""
+		w.commandDialogAlias = ""
+		w.commandDialogTags = ""
+		w.commandDialogRemark = ""
+	} else {
+		w.commandDialog = *command
+		w.commandDialogCommand = command.Cmd
+		w.commandDialogAlias = sourceboxString(command.Alias)
+		w.commandDialogTags = strings.Join(command.Tags, ", ")
+		w.commandDialogRemark = sourceboxString(command.Remark)
+	}
+	w.commandTerminalStatus = ""
+	w.commandDialogOpen = true
+}
+
+func (w *Workspace) saveSourceboxCommand() {
+	alias := strings.TrimSpace(w.commandDialogAlias)
+	remark := strings.TrimSpace(w.commandDialogRemark)
+	var aliasValue, remarkValue *string
+	if alias != "" {
+		aliasValue = &alias
+	}
+	if remark != "" {
+		remarkValue = &remark
+	}
+	tags := make([]string, 0)
+	for _, tag := range strings.Split(w.commandDialogTags, ",") {
+		if tag = strings.TrimSpace(tag); tag != "" {
+			tags = append(tags, tag)
+		}
+	}
+	command := w.commandDialog
+	command.Cmd = strings.TrimSpace(w.commandDialogCommand)
+	command.Alias = aliasValue
+	command.Tags = tags
+	command.Remark = remarkValue
+	saved, err := w.services.SaveSourceboxCommand(command)
+	if err != nil {
+		w.message = "保存服务器命令失败：" + err.Error()
+		return
+	}
+	w.commandDialog = saved
+	w.commandDialogCommand = saved.Cmd
+	w.commandDialogAlias = sourceboxString(saved.Alias)
+	w.commandDialogTags = strings.Join(saved.Tags, ", ")
+	w.commandDialogRemark = sourceboxString(saved.Remark)
+	commands, err := w.services.ListSourceboxCommands()
+	if err != nil {
+		w.message = "读取服务器命令失败：" + err.Error()
+		return
+	}
+	w.commands = commands
+	w.message = "服务器命令已保存。"
+}
+
+func (w *Workspace) runSourceboxCommand() {
+	command := strings.TrimSpace(w.commandDialogCommand)
+	if command == "" {
+		w.commandTerminalStatus = "请输入要执行的命令。"
+		return
+	}
+	if w.commandTerminalRunning {
+		return
+	}
+	window := w.mainWindow
+	if window == nil {
+		w.commandTerminalStatus = "执行失败：主窗口尚未就绪。"
+		return
+	}
+	if w.commandTerminal != nil {
+		if err := w.commandTerminal.Close(); err != nil {
+			w.commandTerminalStatus = "关闭上次执行终端失败：" + err.Error()
+			return
+		}
+		w.commandTerminal = nil
+	}
+	workingDir, err := os.Getwd()
+	if err != nil {
+		w.commandTerminalStatus = "获取命令工作目录失败：" + err.Error()
+		return
+	}
+	w.commandTerminalRunID++
+	runID := w.commandTerminalRunID
+	w.commandTerminalRunning = true
+	w.commandTerminalStatus = "正在执行…"
+	term, err := terminal.New(terminal.Options{
+		Command: commandShellArgs(command),
+		Dir:     workingDir,
+		OnExit: func(code int) {
+			window.Update(func() {
+				if w.commandTerminalRunID != runID {
+					return
+				}
+				w.commandTerminalRunning = false
+				w.commandTerminalStatus = fmt.Sprintf("执行结束，退出码：%d", code)
+			})
+		},
+	})
+	if err != nil {
+		w.commandTerminalRunning = false
+		w.commandTerminalStatus = "创建终端失败：" + err.Error()
+		return
+	}
+	w.commandTerminal = term
+}
+
+func (w *Workspace) closeCommandEditor() {
+	w.commandTerminalRunID++
+	if w.commandTerminal != nil {
+		if err := w.commandTerminal.Close(); err != nil {
+			w.message = "关闭命令终端失败：" + err.Error()
+		}
+		w.commandTerminal = nil
+	}
+	w.commandTerminalRunning = false
+	w.commandDialogOpen = false
+}
+
+func commandShellArgs(command string) []string {
+	if runtime.GOOS == "windows" {
+		shell := strings.TrimSpace(os.Getenv("COMSPEC"))
+		if shell == "" {
+			shell = "cmd.exe"
+		}
+		return []string{shell, "/D", "/S", "/C", command}
+	}
+	shell := strings.TrimSpace(os.Getenv("SHELL"))
+	if shell == "" {
+		shell = "/bin/sh"
+	}
+	return []string{shell, "-lc", command}
+}
+
+func sourceboxString(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }
 
 func cliToolPageID(id string) string {
@@ -1713,7 +2010,12 @@ func (w *Workspace) refresh() {
 		w.message = "读取便笺失败：" + err.Error()
 		return
 	}
-	w.actions, w.records, w.books, w.todos, w.notes = actions, records, books, todos, notes
+	commands, err := w.services.ListSourceboxCommands()
+	if err != nil {
+		w.message = "读取服务器命令失败：" + err.Error()
+		return
+	}
+	w.actions, w.records, w.books, w.todos, w.notes, w.commands = actions, records, books, todos, notes, commands
 	w.message = ""
 }
 

@@ -60,7 +60,7 @@ func (s *Settings) View(c *ui.Context) {
 			}
 		}
 	})
-	ui.Modal(c, &s.clearConfirmOpen, func() {
+	persistentModal(c, &s.clearConfirmOpen, func() {
 		ui.Column(c).Width(480).Padding(24).Gap(14).
 			Background(ui.RGB(255, 255, 255)).Radius(12).Children(func() {
 			ui.Text(c, "Clear local database?").FontSize(20).Bold()

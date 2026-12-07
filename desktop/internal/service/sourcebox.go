@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -303,6 +304,38 @@ func (s *Services) ListSourceboxActions(actionType string, limit int) ([]store.S
 
 func (s *Services) ListSourceboxNotes(limit int) ([]store.SourceboxNote, error) {
 	return s.store.ListSourceboxNotes(limit)
+}
+
+func (s *Services) ListSourceboxCommands() ([]store.SourceboxCommand, error) {
+	return s.store.ListSourceboxCommands()
+}
+
+func (s *Services) SaveSourceboxCommand(command store.SourceboxCommand) (store.SourceboxCommand, error) {
+	if strings.TrimSpace(command.Cmd) == "" {
+		return store.SourceboxCommand{}, errors.New("command text is required")
+	}
+	body, err := json.Marshal(command)
+	if err != nil {
+		return store.SourceboxCommand{}, fmt.Errorf("encode Sourcebox command: %w", err)
+	}
+	response, err := s.requestBackend("POST", "/cmd", string(body), 2<<20)
+	if err != nil {
+		return store.SourceboxCommand{}, fmt.Errorf("save Sourcebox command: %w", err)
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return store.SourceboxCommand{}, backendResponseError("/cmd", response.StatusCode, response.Body)
+	}
+	var saved store.SourceboxCommand
+	if err := json.Unmarshal([]byte(response.Body), &saved); err != nil {
+		return store.SourceboxCommand{}, fmt.Errorf("decode saved Sourcebox command: %w", err)
+	}
+	if saved.ID == nil || strings.TrimSpace(*saved.ID) == "" {
+		return store.SourceboxCommand{}, errors.New("saved Sourcebox command response is missing its ID")
+	}
+	if err := s.store.SaveSourceboxCommand(saved); err != nil {
+		return store.SourceboxCommand{}, fmt.Errorf("cache saved Sourcebox command: %w", err)
+	}
+	return saved, nil
 }
 
 func (s *Services) getBackendJSON(path string, target any) error {

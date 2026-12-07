@@ -155,6 +155,119 @@ func TestSourceboxSnapshotMapsAndroidFieldsToSQLite(t *testing.T) {
 	}
 }
 
+func TestSourceboxCommandsCanBeListedAndUpdated(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	id, alias, remark := "command-1", "@test", "example"
+	frequency := 3
+	command := SourceboxCommand{
+		ID: &id, Cmd: "echo hello", Alias: &alias, Tags: []string{"#test"},
+		Remark: &remark, Frequency: &frequency,
+	}
+	if err := s.SaveSourceboxCommand(command); err != nil {
+		t.Fatal(err)
+	}
+	var storedTags string
+	if err := s.db.QueryRow(`SELECT tags FROM sourcebox_commands WHERE id=?`, id).Scan(&storedTags); err != nil {
+		t.Fatal(err)
+	}
+	if storedTags != "#test" {
+		t.Fatalf("stored tags = %q; want comma-delimited tags", storedTags)
+	}
+	command.Cmd = "echo updated"
+	if err := s.SaveSourceboxCommand(command); err != nil {
+		t.Fatal(err)
+	}
+
+	commands, err := s.ListSourceboxCommands()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(commands) != 1 || commands[0].ID == nil || *commands[0].ID != id ||
+		commands[0].Cmd != "echo updated" || commands[0].Alias == nil ||
+		*commands[0].Alias != alias || !reflect.DeepEqual(commands[0].Tags, []string{"#test"}) ||
+		commands[0].Remark == nil || *commands[0].Remark != remark ||
+		commands[0].Frequency == nil || *commands[0].Frequency != frequency {
+		t.Fatalf("unexpected Sourcebox commands: %+v", commands)
+	}
+}
+
+func TestSourceboxCommandsAreListedByCreationTimeDescending(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	oldID, newID := "command-old", "command-new"
+	oldTime, newTime := "2026-01-01 10:00:00", "2026-02-01 10:00:00"
+	for _, command := range []SourceboxCommand{
+		{ID: &oldID, Cmd: "old", CreateTime: &oldTime},
+		{ID: &newID, Cmd: "new", CreateTime: &newTime},
+	} {
+		if err := s.SaveSourceboxCommand(command); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	commands, err := s.ListSourceboxCommands()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(commands) != 2 || commands[0].Cmd != "new" || commands[1].Cmd != "old" {
+		t.Fatalf("commands are not ordered by creation time descending: %+v", commands)
+	}
+}
+
+func TestSourceboxCommandTagsMigrationConvertsLegacyJSON(t *testing.T) {
+	dataDir := t.TempDir()
+	legacyDB, err := sql.Open("sqlite", filepath.Join(dataDir, "app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = legacyDB.Exec(`CREATE TABLE sourcebox_commands (
+id TEXT PRIMARY KEY,cmd TEXT NOT NULL,alias TEXT,tags_json TEXT NOT NULL DEFAULT '[]',
+remark TEXT,frequency INTEGER,create_time TEXT,update_time TEXT
+)`)
+	if err != nil {
+		legacyDB.Close()
+		t.Fatal(err)
+	}
+	if _, err := legacyDB.Exec(`INSERT INTO sourcebox_commands(id,cmd,tags_json)
+VALUES('command-1','echo hello','["#one","#two"]')`); err != nil {
+		legacyDB.Close()
+		t.Fatal(err)
+	}
+	if err := legacyDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	commands, err := s.ListSourceboxCommands()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(commands) != 1 || !reflect.DeepEqual(commands[0].Tags, []string{"#one", "#two"}) {
+		t.Fatalf("legacy command tags = %+v", commands)
+	}
+	var tags string
+	if err := s.db.QueryRow(`SELECT tags FROM sourcebox_commands WHERE id='command-1'`).Scan(&tags); err != nil {
+		t.Fatal(err)
+	}
+	if tags != "#one,#two" {
+		t.Fatalf("migrated tags = %q; want comma-delimited tags", tags)
+	}
+}
+
 func TestPendingRecordDetailsAreReadAndCompleted(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "data"))
 	if err != nil {
@@ -254,7 +367,7 @@ func TestSourceboxSchemaIncludesAndroidModelFields(t *testing.T) {
 	expected := map[string][]string{
 		"sourcebox_notes":    {"id", "content", "date", "state"},
 		"sourcebox_todos":    {"id", "name", "state", "remark", "type", "category", "refs", "start", "end"},
-		"sourcebox_commands": {"id", "cmd", "alias", "tags_json", "remark", "frequency", "create_time", "update_time"},
+		"sourcebox_commands": {"id", "cmd", "alias", "tags", "remark", "frequency", "create_time", "update_time"},
 		"sourcebox_actions": {"id", "name", "icon", "action_index", "device", "type", "state", "category",
 			"rating", "comments_json", "labels", "refs", "remark", "start_at", "end_at", "duration",
 			"create_time", "update_time", "other_json"},

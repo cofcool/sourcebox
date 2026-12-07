@@ -1,5 +1,10 @@
 package store
 
+import (
+	"encoding/json"
+	"strings"
+)
+
 const sourceboxSchema = `
 CREATE TABLE IF NOT EXISTS sourcebox_notes (
   id TEXT PRIMARY KEY NOT NULL,
@@ -22,7 +27,7 @@ CREATE TABLE IF NOT EXISTS sourcebox_commands (
   id TEXT PRIMARY KEY,
   cmd TEXT NOT NULL,
   alias TEXT,
-  tags_json TEXT NOT NULL DEFAULT '[]',
+  tags TEXT NOT NULL DEFAULT '',
   remark TEXT,
   frequency INTEGER,
   create_time TEXT,
@@ -199,6 +204,9 @@ func (s *Store) migrateSourcebox() error {
 	if err != nil {
 		return err
 	}
+	if err := s.migrateSourceboxCommandTags(); err != nil {
+		return err
+	}
 	for _, table := range []string{
 		"sourcebox_photo_albums",
 		"sourcebox_photos",
@@ -239,4 +247,79 @@ func (s *Store) migrateSourcebox() error {
 ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0`)
 	}
 	return err
+}
+
+func (s *Store) migrateSourceboxCommandTags() error {
+	rows, err := s.db.Query(`PRAGMA table_info(sourcebox_commands)`)
+	if err != nil {
+		return err
+	}
+	hasTags, hasLegacyTags := false, false
+	for rows.Next() {
+		var cid, notNull, primaryKey int
+		var name, kind string
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &kind, &notNull, &defaultValue, &primaryKey); err != nil {
+			rows.Close()
+			return err
+		}
+		switch name {
+		case "tags":
+			hasTags = true
+		case "tags_json":
+			hasLegacyTags = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	migratedLegacyTags := !hasTags && hasLegacyTags
+	if migratedLegacyTags {
+		if _, err := s.db.Exec(`ALTER TABLE sourcebox_commands RENAME COLUMN tags_json TO tags`); err != nil {
+			return err
+		}
+	}
+	if !migratedLegacyTags {
+		return nil
+	}
+
+	rows, err = s.db.Query(`SELECT id,tags FROM sourcebox_commands`)
+	if err != nil {
+		return err
+	}
+	type commandTags struct {
+		id   string
+		tags string
+	}
+	var commands []commandTags
+	for rows.Next() {
+		var command commandTags
+		if err := rows.Scan(&command.id, &command.tags); err != nil {
+			rows.Close()
+			return err
+		}
+		commands = append(commands, command)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, command := range commands {
+		var tags []string
+		if err := json.Unmarshal([]byte(command.tags), &tags); err != nil {
+			tags = splitCommandTags(command.tags)
+		}
+		if _, err := s.db.Exec(`UPDATE sourcebox_commands SET tags=? WHERE id=?`,
+			strings.Join(tags, ","), command.id); err != nil {
+			return err
+		}
+	}
+	return nil
 }

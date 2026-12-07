@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 type SourceboxNote struct {
@@ -34,6 +35,48 @@ type SourceboxCommand struct {
 	Frequency  *int     `json:"frequency"`
 	CreateTime *string  `json:"createTime"`
 	UpdateTime *string  `json:"updateTime"`
+}
+
+func (c *SourceboxCommand) UnmarshalJSON(data []byte) error {
+	type commandFields SourceboxCommand
+	var fields struct {
+		*commandFields
+		Tags json.RawMessage `json:"tags"`
+	}
+	fields.commandFields = (*commandFields)(c)
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if len(fields.Tags) == 0 || string(fields.Tags) == "null" {
+		c.Tags = nil
+		return nil
+	}
+	if fields.Tags[0] == '"' {
+		var csvTags string
+		if err := json.Unmarshal(fields.Tags, &csvTags); err != nil {
+			return err
+		}
+		c.Tags = splitCommandTags(csvTags)
+		return nil
+	}
+	if err := json.Unmarshal(fields.Tags, &c.Tags); err != nil {
+		return fmt.Errorf("decode command tags: %w", err)
+	}
+	return nil
+}
+
+func splitCommandTags(tags string) []string {
+	if strings.TrimSpace(tags) == "" {
+		return nil
+	}
+	parts := strings.Split(tags, ",")
+	result := make([]string, 0, len(parts))
+	for _, tag := range parts {
+		if tag = strings.TrimSpace(tag); tag != "" {
+			result = append(result, tag)
+		}
+	}
+	return result
 }
 
 type SourceboxAction struct {
@@ -208,19 +251,12 @@ func (s *Store) ApplySourceboxSnapshot(
 		}
 	}
 	for _, command := range snapshot.Commands {
-		tags := command.Tags
-		if tags == nil {
-			tags = []string{}
-		}
-		tagsJSON, err := json.Marshal(tags)
-		if err != nil {
-			return err
-		}
+		tags := strings.Join(command.Tags, ",")
 		if _, err := tx.Exec(`INSERT INTO sourcebox_commands
-(id,cmd,alias,tags_json,remark,frequency,create_time,update_time) VALUES(?,?,?,?,?,?,?,?)
-ON CONFLICT(id) DO UPDATE SET cmd=excluded.cmd,alias=excluded.alias,tags_json=excluded.tags_json,
+(id,cmd,alias,tags,remark,frequency,create_time,update_time) VALUES(?,?,?,?,?,?,?,?)
+ON CONFLICT(id) DO UPDATE SET cmd=excluded.cmd,alias=excluded.alias,tags=excluded.tags,
 remark=excluded.remark,frequency=excluded.frequency,create_time=excluded.create_time,update_time=excluded.update_time`,
-			command.ID, command.Cmd, command.Alias, string(tagsJSON), command.Remark,
+			command.ID, command.Cmd, command.Alias, tags, command.Remark,
 			command.Frequency, command.CreateTime, command.UpdateTime); err != nil {
 			return err
 		}
@@ -462,4 +498,51 @@ func (s *Store) ListSourceboxNotes(limit int) ([]SourceboxNote, error) {
 		out = append(out, note)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) ListSourceboxCommands() ([]SourceboxCommand, error) {
+	rows, err := s.db.Query(`SELECT id,cmd,alias,tags,remark,frequency,create_time,update_time
+FROM sourcebox_commands ORDER BY COALESCE(create_time,'') DESC,id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]SourceboxCommand, 0)
+	for rows.Next() {
+		var command SourceboxCommand
+		var id, alias, remark, createTime, updateTime sql.NullString
+		var tags string
+		var frequency sql.NullInt64
+		if err := rows.Scan(&id, &command.Cmd, &alias, &tags, &remark, &frequency, &createTime, &updateTime); err != nil {
+			return nil, err
+		}
+		command.ID = nullableString(id)
+		command.Alias = nullableString(alias)
+		command.Remark = nullableString(remark)
+		command.CreateTime = nullableString(createTime)
+		command.UpdateTime = nullableString(updateTime)
+		if frequency.Valid {
+			value := int(frequency.Int64)
+			command.Frequency = &value
+		}
+		command.Tags = splitCommandTags(tags)
+		out = append(out, command)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) SaveSourceboxCommand(command SourceboxCommand) error {
+	if command.ID == nil || *command.ID == "" {
+		return fmt.Errorf("Sourcebox command ID is required")
+	}
+	tags := strings.Join(command.Tags, ",")
+	_, err := s.db.Exec(`INSERT INTO sourcebox_commands
+(id,cmd,alias,tags,remark,frequency,create_time,update_time) VALUES(?,?,?,?,?,?,?,?)
+ON CONFLICT(id) DO UPDATE SET cmd=excluded.cmd,alias=excluded.alias,tags=excluded.tags,
+remark=excluded.remark,frequency=excluded.frequency,create_time=excluded.create_time,
+update_time=excluded.update_time`,
+		command.ID, command.Cmd, command.Alias, tags, command.Remark,
+		command.Frequency, command.CreateTime, command.UpdateTime)
+	return err
 }

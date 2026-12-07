@@ -27,7 +27,7 @@ func TestSyncSourceboxDataUsesSessionCredentialsAndPersistsExports(t *testing.T)
 		case "/note/exportAll":
 			fmt.Fprint(w, `[{"id":"n1","content":"memo","date":"2026-11-24 10:00:00","state":"NORMAL"}]`)
 		case "/cmd/exportAll":
-			fmt.Fprint(w, `[{"id":"c1","cmd":"git status","tags":["git"],"frequency":2}]`)
+			fmt.Fprint(w, `[{"id":"c1","cmd":"git status","tags":"git, ops","frequency":2}]`)
 		case "/action/types":
 			fmt.Fprint(w, `{"types":[{"id":"book","name":"Book","type":"record"}],"states":"todo,done"}`)
 		case "/action/recommend":
@@ -61,6 +61,14 @@ func TestSyncSourceboxDataUsesSessionCredentialsAndPersistsExports(t *testing.T)
 	}
 	if len(actions) != 1 || actions[0].Name != "Read" || actions[0].State != "done" {
 		t.Fatalf("unexpected synced actions: %+v", actions)
+	}
+	commands, err := services.ListSourceboxCommands()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(commands) != 1 || commands[0].Cmd != "git status" ||
+		!reflect.DeepEqual(commands[0].Tags, []string{"git", "ops"}) {
+		t.Fatalf("unexpected synced commands: %+v", commands)
 	}
 	if _, err := db.GetConfig("api.password"); err == nil {
 		t.Fatal("backend password must not be persisted")
@@ -336,6 +344,7 @@ func TestDecodeRecommendationsAcceptsSingleAndWrappedObjects(t *testing.T) {
 		{name: "single record", body: `{"id":"r1","data_id":"a1","table_name":"action","deleted":true}`, want: 1},
 		{name: "data envelope", body: `{"data":{"items":[{"id":"r1","dataId":"a1","table":"action"}]}}`, want: 1},
 	}
+
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			recommendations, err := decodeRecommendations([]byte(test.body))
@@ -357,5 +366,62 @@ func TestDecodeRecommendationsAcceptsSingleAndWrappedObjects(t *testing.T) {
 
 	if _, err := decodeRecommendations([]byte(`{"message":"not recommendations"}`)); err == nil {
 		t.Fatal("expected an unsupported response object to fail")
+	}
+}
+
+func TestSaveSourceboxCommandPersistsServerResponse(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/cmd" {
+			http.NotFound(w, r)
+			return
+		}
+		requests++
+		var submitted store.SourceboxCommand
+		if err := json.NewDecoder(r.Body).Decode(&submitted); err != nil {
+			t.Error(err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch requests {
+		case 1:
+			if submitted.Cmd != "echo new" || submitted.ID != nil {
+				t.Errorf("unexpected new command: %+v", submitted)
+			}
+			fmt.Fprint(w, `{"id":"command-1","cmd":"echo new","alias":"@test","tags":["#test"],"remark":"saved","frequency":0}`)
+		case 2:
+			if submitted.Cmd != "echo updated" || submitted.ID == nil || *submitted.ID != "command-1" {
+				t.Errorf("unexpected updated command: %+v", submitted)
+			}
+			fmt.Fprint(w, `{"id":"command-1","cmd":"echo updated","alias":"@test","tags":["#test"],"remark":"saved","frequency":2}`)
+		}
+	}))
+	defer server.Close()
+
+	db, err := store.Open(filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	services := New(db)
+	if err := services.SetBackendCredentials(server.URL, "tester", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := services.SaveSourceboxCommand(store.SourceboxCommand{Cmd: "echo new"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.ID == nil || *saved.ID != "command-1" || saved.Cmd != "echo new" {
+		t.Fatalf("unexpected saved command: %+v", saved)
+	}
+	saved.Cmd = "echo updated"
+	if _, err := services.SaveSourceboxCommand(saved); err != nil {
+		t.Fatal(err)
+	}
+	commands, err := services.ListSourceboxCommands()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requests != 2 || len(commands) != 1 || commands[0].Cmd != "echo updated" {
+		t.Fatalf("saved command was not cached: %+v", commands)
 	}
 }

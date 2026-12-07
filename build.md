@@ -1,3 +1,7 @@
+# 2026-12-07
+
+* Desktop App
+
 # 2026-11-26
 
 * Photo Manager

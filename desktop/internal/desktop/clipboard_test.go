@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/example/thesourcebox-desktop/internal/store"
 )
 
@@ -84,5 +85,38 @@ func TestClipboardTrayEntryLabelsFitWithinWidthLimit(t *testing.T) {
 
 	if got, want := clipboardMenuLabel(1, "short"), "1. short"; got != want {
 		t.Errorf("short label = %q, want %q", got, want)
+	}
+}
+
+func TestClipboardListRowDetectsDoubleClick(t *testing.T) {
+	selected := -1
+	state := ui.ListState{
+		Selected: &selected,
+		Label:    func(int) string { return "clipboard entry" },
+	}
+	doubleClicked := false
+	tester := ui.NewTester(func(c *ui.Context) {
+		ui.List(c, &state, 1, func(int) {
+			row := ui.Row(c).FillWidth().Padding(12).Children(func() {
+				ui.Text(c, "clipboard entry")
+			})
+			if row.RowDoubleClicked() {
+				doubleClicked = true
+			}
+		}).FillWidth().Height(100)
+	}, 320, 180)
+
+	tester.Frame()
+	entry, found := tester.Find("clipboard entry")
+	if !found {
+		t.Fatal("clipboard entry was not rendered")
+	}
+	tester.ClickAt(entry.X+2, entry.Y+2)
+	tester.Frame()
+	tester.ClickAt(entry.X+2, entry.Y+2)
+	tester.Frame()
+
+	if !doubleClicked {
+		t.Fatal("clipboard list row did not report its double click")
 	}
 }

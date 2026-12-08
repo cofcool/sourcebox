@@ -1435,7 +1435,6 @@ private fun PhotosScreen(
                 }
             }
         } else {
-            if (error != null) Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
             if (photos.isEmpty()) {
                 EmptyState(if (selectedSmartAlbum != null) "没有符合规则的照片" else "相册中暂无照片")
             } else {

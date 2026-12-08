@@ -55,7 +55,7 @@ public class DirWebServer implements WebTool {
     @Override
     public Args config() {
         return new Args()
-            .arg(new Arg("root", System.getProperty("user.dir"), "web server root directory", false, null))
+            .arg(new Arg("root", System.getProperty("user.dir"), "filepath: web server root directory", false, null))
             .runnerTypes(Set.of(RunnerType.CLI, RunnerType.GUI))
             .alias("dir", name(), "root", null);
     }

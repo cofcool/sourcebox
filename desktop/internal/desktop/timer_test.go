@@ -53,3 +53,29 @@ func TestFormatTimerMinutesMatchesAndroidDisplay(t *testing.T) {
 		}
 	}
 }
+
+func TestDismissRestOverlayWaitsUntilBreakCompleted(t *testing.T) {
+	workspace := &Workspace{
+		timerWorkMinutes:    25,
+		timerRemaining:      2 * time.Minute,
+		timerBreakCompleted: false,
+	}
+
+	workspace.dismissRestOverlay()
+	if workspace.timerBreakCompleted || workspace.timerRemaining != 2*time.Minute {
+		t.Fatalf("dismissed before break completed: completed=%t remaining=%s",
+			workspace.timerBreakCompleted, workspace.timerRemaining)
+	}
+
+	workspace.timerBreakCompleted = true
+	workspace.dismissRestOverlay()
+	if workspace.timerBreakCompleted {
+		t.Fatal("break-completed state was not cleared after dismissal")
+	}
+	if want := 25 * time.Minute; workspace.timerRemaining != want {
+		t.Fatalf("timer remaining after dismissal = %s, want %s", workspace.timerRemaining, want)
+	}
+	if workspace.timerRunning {
+		t.Fatal("dismissing the rest overlay must not automatically start another work phase")
+	}
+}

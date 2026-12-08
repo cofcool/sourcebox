@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
 	"github.com/example/thesourcebox-desktop/internal/service"
 	"github.com/example/thesourcebox-desktop/internal/store"
 	"github.com/example/thesourcebox-desktop/resources"
@@ -36,9 +37,16 @@ func (m *ClipboardManager) Start(
 		return errors.New("clipboard manager requires a main window")
 	}
 	m.window, m.onEntries, m.onError = window, onEntries, onError
-	if err := m.reload(); err != nil {
-		return err
-	}
+	m.stopWatch = mygo.Clipboard.OnChanged(m.captureCurrent)
+	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		if m.stopWatch != nil {
+			m.stopWatch()
+		}
+		if m.tray != nil {
+			m.tray.Destroy()
+		}
+	})
+	startErr := m.reload()
 
 	menu := newClipboardTrayMenu(nil, m.showWindow, m.copy, m.clearFromTray, mygo.App.Quit)
 	tray, trayErr := mygo.NewTray(mygo.TrayOptions{
@@ -51,20 +59,9 @@ func (m *ClipboardManager) Start(
 	if trayErr == nil {
 		m.tray = tray
 	}
-	if err := m.reload(); err != nil {
-		return err
-	}
-	m.stopWatch = mygo.Clipboard.OnChanged(m.captureCurrent)
-	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
-		if m.stopWatch != nil {
-			m.stopWatch()
-		}
-		if m.tray != nil {
-			m.tray.Destroy()
-		}
-	})
+	startErr = errors.Join(startErr, trayErr, m.reload())
 	m.captureCurrent()
-	return trayErr
+	return startErr
 }
 
 func (m *ClipboardManager) Reload() error {
@@ -123,7 +120,9 @@ func (m *ClipboardManager) reload() error {
 }
 
 func (m *ClipboardManager) copy(content string) {
-	mygo.Clipboard.WriteText(content)
+	if err := mygo.Clipboard.Write(transfer.TextData(content)); err != nil {
+		m.reportError(err)
+	}
 }
 
 func (m *ClipboardManager) showWindow() {

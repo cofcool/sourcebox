@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"github.com/example/thesourcebox-desktop/internal/app"
 	"github.com/example/thesourcebox-desktop/internal/service"
@@ -63,6 +64,7 @@ type Workspace struct {
 	clipboardManager          *ClipboardManager
 	clipboardEntries          []store.ClipboardEntry
 	clipboardList             ui.ListState
+	clipboardSelected         int
 	clipboardEditOpen         bool
 	clipboardEditID           string
 	clipboardEditContent      string
@@ -172,6 +174,7 @@ type Workspace struct {
 	timerRunning              bool
 	timerPaused               bool
 	timerWorkPhase            bool
+	timerBreakCompleted       bool
 	timerRemaining            time.Duration
 	timerDeadline             time.Time
 	timerPhaseStarted         time.Time
@@ -207,6 +210,7 @@ func NewWorkspace(services *service.Services) *Workspace {
 		cliToolArgumentsLoading: make(map[string]bool),
 		cliToolArgumentsError:   make(map[string]string),
 		cliToolValues:           make(map[string]map[string]*string),
+		clipboardSelected:       -1,
 	}
 	w.refresh()
 	w.loadTimerPreferences()
@@ -989,6 +993,7 @@ func (w *Workspace) clipboardPage(c *ui.Context) {
 			return
 		}
 		w.clipboardList.Key = func(index int) any { return w.clipboardEntries[index].ID }
+		w.clipboardList.Selected = &w.clipboardSelected
 		w.clipboardList.Label = func(index int) string {
 			return w.clipboardEntries[index].Content
 		}
@@ -1035,7 +1040,9 @@ func (w *Workspace) copyClipboardEntry(content string) {
 		w.clipboardManager.copy(content)
 		return
 	}
-	mygo.Clipboard.WriteText(content)
+	if err := mygo.Clipboard.Write(transfer.TextData(content)); err != nil {
+		w.SetMessage("剪贴板写入失败：" + err.Error())
+	}
 }
 
 func (w *Workspace) saveClipboardEdit() {
@@ -1189,15 +1196,25 @@ func (w *Workspace) cliToolPage(c *ui.Context, id string) {
 			}
 			for _, argument := range tool.Arguments {
 				value := w.cliToolValues[tool.ID][argument.Key]
+				isFilePath, description := cliArgumentDescription(argument.Description)
 				label := "--" + argument.Key
 				if argument.Required {
 					label += " *"
 				}
 				ui.Column(c).FillWidth().Gap(5).Children(func() {
 					ui.Text(c, label).FontSize(13).Bold()
-					ui.TextInput(c, value).Placeholder(argument.Demo).FillWidth()
-					if argument.Description != "" {
-						ui.Text(c, argument.Description).FontSize(11)
+					if isFilePath {
+						ui.Row(c).FillWidth().Gap(8).Children(func() {
+							ui.TextInput(c, value).Placeholder(argument.Demo).Grow(1)
+							if ui.Button(c, "选择文件").Clicked() {
+								w.selectCLIToolFile(value)
+							}
+						})
+					} else {
+						ui.TextInput(c, value).Placeholder(argument.Demo).FillWidth()
+					}
+					if description != "" {
+						ui.Text(c, description).FontSize(11)
 					}
 				})
 			}
@@ -1215,6 +1232,28 @@ func (w *Workspace) cliToolPage(c *ui.Context, id string) {
 			}
 		})
 	})
+}
+
+func cliArgumentDescription(description string) (filePath bool, helpText string) {
+	const filePathPrefix = "filepath: "
+	if strings.HasPrefix(description, filePathPrefix) {
+		return true, strings.TrimPrefix(description, filePathPrefix)
+	}
+	return false, description
+}
+
+func (w *Workspace) selectCLIToolFile(value *string) {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent: w.mainWindow,
+		Title:  "选择文件",
+	})
+	if err != nil {
+		w.message = "选择文件失败：" + err.Error()
+		return
+	}
+	if len(paths) > 0 {
+		*value = paths[0]
+	}
 }
 
 func (w *Workspace) loadCLIToolArguments(toolID string) {
@@ -2458,14 +2497,18 @@ func (w *Workspace) pausePomodoro() {
 }
 
 func (w *Workspace) resetPomodoro() {
+	if w.restOverlay != nil && !w.restOverlay.IsDestroyed() {
+		w.message = "请通过休息遮罩上的按钮返回计时器后再重置。"
+		return
+	}
 	if w.timerRunning || w.timerPaused {
 		w.saveCurrentTimerPhase()
 	}
 	w.stopTimerTicker()
-	w.closeRestOverlay()
 	w.timerRunning = false
 	w.timerPaused = false
 	w.timerWorkPhase = true
+	w.timerBreakCompleted = false
 	w.timerElapsed = 0
 	w.timerRemaining = time.Duration(w.timerWorkMinutes) * time.Minute
 	w.message = "计时已重置。"
@@ -2586,6 +2629,7 @@ func (w *Workspace) finishWorkPhase() {
 	w.saveCurrentTimerPhase()
 	w.notifyTimer("专注时间结束", "休息时间到了，请放松一下。", "work")
 	w.timerWorkPhase = false
+	w.timerBreakCompleted = false
 	w.timerRemaining = time.Duration(w.timerBreakMinutes) * time.Minute
 	w.timerElapsed = 0
 	w.timerPhaseStarted = time.Now()
@@ -2600,20 +2644,24 @@ func (w *Workspace) finishBreakPhase() {
 	w.timerRunning = false
 	w.timerPaused = false
 	w.timerWorkPhase = true
+	w.timerBreakCompleted = true
 	w.timerElapsed = 0
-	w.timerRemaining = time.Duration(w.timerWorkMinutes) * time.Minute
-	w.closeRestOverlay()
+	w.timerRemaining = 0
+	if w.restOverlay != nil {
+		w.restOverlay.Invalidate()
+	}
 	w.notifyTimer("休息时间结束", "可以开始下一轮专注。", "break")
-	w.message = "休息结束，点击“开始”启动下一轮专注。"
+	w.message = "休息时间已结束，点击遮罩按钮返回计时器。"
 }
 
-func (w *Workspace) endBreakAndStartNext() {
-	if !w.timerRunning || w.timerWorkPhase {
+func (w *Workspace) dismissRestOverlay() {
+	if !w.timerBreakCompleted {
 		return
 	}
-	w.finishBreakPhase()
-	w.beginTimerPhase(true, time.Duration(w.timerWorkMinutes)*time.Minute)
-	w.message = "已结束休息，开始新一轮专注。"
+	w.closeRestOverlay()
+	w.timerBreakCompleted = false
+	w.timerRemaining = time.Duration(w.timerWorkMinutes) * time.Minute
+	w.message = "休息已结束，点击“开始”启动下一轮专注。"
 }
 
 func (w *Workspace) saveCurrentTimerPhase() {
@@ -2684,11 +2732,17 @@ func (w *Workspace) openRestOverlay() {
 
 func (w *Workspace) restView(c *ui.Context) {
 	ui.Column(c).Fill().Center().Gap(24).Padding(24).Background(ui.RGB(17, 24, 39)).Children(func() {
-		ui.Text(c, "休息时间").FontSize(28).Bold().TextColor(ui.RGB(255, 255, 255))
+		title := "休息时间"
+		buttonLabel := "休息结束后可关闭遮罩"
+		if w.timerBreakCompleted {
+			title = "休息时间结束"
+			buttonLabel = "关闭遮罩，返回计时器"
+		}
+		ui.Text(c, title).FontSize(28).Bold().TextColor(ui.RGB(255, 255, 255))
 		ui.Text(c, formatTimerRemaining(w.timerRemaining)).FontSize(72).Bold().TextColor(ui.RGB(255, 255, 255))
 		ui.Text(c, "离开屏幕，活动一下身体").FontSize(16).TextColor(ui.RGB(209, 213, 219))
-		if ui.PrimaryButton(c, "结束休息，开始下一轮").Clicked() {
-			w.endBreakAndStartNext()
+		if ui.PrimaryButton(c, buttonLabel).Disabled(!w.timerBreakCompleted).Clicked() {
+			w.dismissRestOverlay()
 		}
 	})
 }

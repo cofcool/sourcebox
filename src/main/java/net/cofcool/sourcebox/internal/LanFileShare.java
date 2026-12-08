@@ -60,7 +60,7 @@ public class LanFileShare implements Tool {
     public Args config() {
         return new Args()
             .arg(new Arg("type", ShareType.receive.name(), "type: " + Arrays.toString(ShareType.values()), false, "receive"))
-            .arg(new Arg("path", null, "file or directory to send or receive", true, "./photos"))
+            .arg(new Arg("path", null, "filepath: file or directory to send or receive", true, "./photos"))
             .arg(new Arg("to", null, "receiver base URL, for example http://192.168.1.20:43127", false, null))
             .arg(new Arg("token", null, "receiver's one-time token", false, null))
             .arg(new Arg("port", "0", "receiver port; 0 selects an available port", false, "0"))
@@ -68,7 +68,7 @@ public class LanFileShare implements Tool {
             .arg(new Arg("conflict", "skip", "receiver conflict policy: skip or overwrite", false, "overwrite"))
             .arg(new Arg("allowDownload", "false", "enable clients to list and download files", false, "true"))
             .arg(new Arg("reqFiles", null, "comma-separated relative paths to download", false, "docs/readme.txt,images/logo.png"))
-            .arg(new Arg("out", "./downloads", "local directory for downloaded files", false, "./downloads"))
+            .arg(new Arg("out", "./downloads", "filepath: local directory for downloaded files", false, "./downloads"))
             .runnerTypes(Set.of(RunnerType.CLI, RunnerType.GUI));
     }
 

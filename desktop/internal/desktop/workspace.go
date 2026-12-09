@@ -173,6 +173,7 @@ type Workspace struct {
 	timerWorkMinutes          int
 	timerBreakMinutes         int
 	timerRuleID               string
+	timerRuleSelection        string
 	timerRunning              bool
 	timerPaused               bool
 	timerWorkPhase            bool
@@ -641,89 +642,110 @@ func (w *Workspace) pageTitle() string {
 func (w *Workspace) timerPage(c *ui.Context) {
 	w.loadTimerDailyStatistics()
 	w.panel(c, "番茄钟规则", "在下方设置桌面计时", func() {
+		options := make([]string, 0, len(w.timerRules))
+		rulesByOption := make(map[string]store.SourceboxActionSummary, len(w.timerRules))
+		optionByRuleID := make(map[string]string, len(w.timerRules))
 		for _, action := range w.timerRules {
 			workMinutes, breakMinutes, ok := parseTimerRule(action.Remark)
 			if !ok {
 				continue
 			}
-			ui.Column(c).FillWidth().Padding(12).Gap(6).
-				Border(1, ui.RGB(225, 228, 235)).Radius(8).Children(func() {
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Column(c).Grow(1).Gap(3).Children(func() {
-						ui.Text(c, action.Name).Bold()
-						ui.Text(c, fmt.Sprintf("专注 %d 分钟 · 休息 %d 分钟", workMinutes, breakMinutes)).FontSize(12)
-					})
-					if ui.Button(c, "选择").Clicked() {
-						if w.timerRunning || w.timerPaused {
-							w.message = "当前计时正在进行，结束或重置后再切换规则。"
-						} else {
-							w.timerRuleID, w.timerName = action.ID, action.Name
-							w.timerWorkMinutes, w.timerBreakMinutes = workMinutes, breakMinutes
-							w.timerWorkInput, w.timerBreakInput = strconv.Itoa(workMinutes), strconv.Itoa(breakMinutes)
-							w.timerRemaining = time.Duration(workMinutes) * time.Minute
-							w.syncPomodoroTray()
-							w.message = "已选择计时规则：" + action.Name
-						}
-					}
-				})
-			})
+			baseLabel := fmt.Sprintf("%s（专注 %d 分钟 · 休息 %d 分钟）", action.Name, workMinutes, breakMinutes)
+			label := baseLabel
+			for suffix := 2; ; suffix++ {
+				if _, exists := rulesByOption[label]; !exists {
+					break
+				}
+				label = fmt.Sprintf("%s #%d", baseLabel, suffix)
+			}
+			options = append(options, label)
+			rulesByOption[label] = action
+			optionByRuleID[action.ID] = label
+		}
+		if _, selected := rulesByOption[w.timerRuleSelection]; !selected {
+			w.timerRuleSelection = optionByRuleID[w.timerRuleID]
+		}
+		if len(options) == 0 {
+			ui.Text(c, "暂无可用的计时规则").FontSize(13)
+		} else if ui.Select(c, &w.timerRuleSelection, options).Width(360).Changed() {
+			action, selected := rulesByOption[w.timerRuleSelection]
+			if !selected {
+				return
+			}
+			if w.timerRunning || w.timerPaused {
+				w.timerRuleSelection = optionByRuleID[w.timerRuleID]
+				w.message = "当前计时正在进行，结束或重置后再切换规则。"
+				return
+			}
+			workMinutes, breakMinutes, ok := parseTimerRule(action.Remark)
+			if !ok {
+				return
+			}
+			w.timerRuleID, w.timerName = action.ID, action.Name
+			w.timerWorkMinutes, w.timerBreakMinutes = workMinutes, breakMinutes
+			w.timerWorkInput, w.timerBreakInput = strconv.Itoa(workMinutes), strconv.Itoa(breakMinutes)
+			w.timerRemaining = time.Duration(workMinutes) * time.Minute
+			w.syncPomodoroTray()
+			w.message = "已选择计时规则：" + action.Name
 		}
 	})
-	w.panel(c, "计时器", "专注结束后自动开始休息；休息期间将显示全屏遮罩。", func() {
-		ui.TextInput(c, &w.timerName).Label("规则名称").FillWidth().Disabled(w.timerRunning || w.timerPaused || w.timerSaving)
-		ui.Row(c).FillWidth().Gap(12).Children(func() {
-			ui.TextInput(c, &w.timerWorkInput).Label("专注（分钟）").Width(180).
-				Disabled(w.timerRunning || w.timerPaused || w.timerSaving)
-			ui.TextInput(c, &w.timerBreakInput).Label("休息（分钟）").Width(180).
-				Disabled(w.timerRunning || w.timerPaused || w.timerSaving)
-		})
-		phase := "准备专注"
-		if w.timerPaused {
-			if w.timerWorkPhase {
-				phase = "专注已暂停"
-			} else {
-				phase = "休息已暂停"
+	w.panel(c, "计时器", "", func() {
+		ui.Column(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.TextInput(c, &w.timerName).Label("规则名称").Width(360).Disabled(w.timerRunning || w.timerPaused || w.timerSaving)
+			ui.Row(c).Gap(12).Children(func() {
+				ui.TextInput(c, &w.timerWorkInput).Label("专注（分钟）").Width(174).
+					Disabled(w.timerRunning || w.timerPaused || w.timerSaving)
+				ui.TextInput(c, &w.timerBreakInput).Label("休息（分钟）").Width(174).
+					Disabled(w.timerRunning || w.timerPaused || w.timerSaving)
+			})
+			phase := "准备专注"
+			if w.timerPaused {
+				if w.timerWorkPhase {
+					phase = "专注已暂停"
+				} else {
+					phase = "休息已暂停"
+				}
+			} else if w.timerRunning {
+				if w.timerWorkPhase {
+					phase = "专注中"
+				} else {
+					phase = "休息中"
+				}
 			}
-		} else if w.timerRunning {
-			if w.timerWorkPhase {
-				phase = "专注中"
-			} else {
-				phase = "休息中"
-			}
-		}
-		ui.Text(c, phase).FontSize(16).Bold()
-		ui.Text(c, formatTimerRemaining(w.timerRemaining)).FontSize(48).Bold()
-		ui.Text(c, fmt.Sprintf("已完成 %d 个周期", w.timerCycles)).FontSize(13)
-		ui.Row(c).Gap(10).Children(func() {
-			startLabel := "开始"
-			if w.timerRunning {
-				startLabel = "暂停"
-			} else if w.timerPaused {
-				startLabel = "继续"
-			}
-			if w.timerRunning && !w.timerWorkPhase {
-				ui.Text(c, "休息中")
-			} else {
-				if ui.PrimaryButton(c, startLabel).Clicked() {
-					if w.timerRunning {
-						w.pausePomodoro()
-					} else {
-						w.startPomodoro()
+			ui.Text(c, phase).FontSize(16).Bold()
+			ui.Text(c, formatTimerRemaining(w.timerRemaining)).FontSize(48).Bold()
+			ui.Text(c, fmt.Sprintf("已完成 %d 个周期", w.timerCycles)).FontSize(13)
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				startLabel := "开始"
+				if w.timerRunning {
+					startLabel = "暂停"
+				} else if w.timerPaused {
+					startLabel = "继续"
+				}
+				if w.timerRunning && !w.timerWorkPhase {
+					ui.Text(c, "休息中")
+				} else {
+					if ui.PrimaryButton(c, startLabel).Clicked() {
+						if w.timerRunning {
+							w.pausePomodoro()
+						} else {
+							w.startPomodoro()
+						}
 					}
 				}
-			}
-			if ui.Button(c, "重置").Clicked() {
-				w.resetPomodoro()
-			}
-			if !w.timerRunning && !w.timerPaused && !w.timerSaving {
-				if ui.Button(c, "保存规则").Clicked() {
-					w.saveTimerRule(false)
+				if ui.Button(c, "重置").Clicked() {
+					w.resetPomodoro()
 				}
+				if !w.timerRunning && !w.timerPaused && !w.timerSaving {
+					if ui.Button(c, "保存规则").Clicked() {
+						w.saveTimerRule(false)
+					}
+				}
+			})
+			if w.timerSaving {
+				ui.Text(c, "正在保存计时规则…").FontSize(12)
 			}
 		})
-		if w.timerSaving {
-			ui.Text(c, "正在保存计时规则…").FontSize(12)
-		}
 	})
 	w.panel(c, "每日统计", "", func() {
 		if w.timerDailyStatsError != "" {
@@ -1249,8 +1271,9 @@ func cliArgumentDescription(description string) (filePath bool, helpText string)
 
 func (w *Workspace) selectCLIToolFile(value *string) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Parent: w.mainWindow,
-		Title:  "选择文件",
+		Parent:    w.mainWindow,
+		Title:     "选择文件",
+		Directory: true,
 	})
 	if err != nil {
 		w.message = "选择文件失败：" + err.Error()

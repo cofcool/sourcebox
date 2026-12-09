@@ -3172,8 +3172,6 @@ private fun BookDetailScreen(vm: ToolboxViewModel, book: ActionRecord, modifier:
         }
         book.device?.takeIf(String::isNotBlank)?.let { Text("设备：$it") }
         book.labels?.takeIf(String::isNotBlank)?.let { Text("标签：$it") }
-        book.start?.takeIf(String::isNotBlank)?.let { Text("开始：$it") }
-        book.end?.takeIf(String::isNotBlank)?.let { Text("结束：$it") }
         book.createTime?.takeIf(String::isNotBlank)?.let { Text("创建时间：$it") }
         if (hasDownloadPath) {
             Row(

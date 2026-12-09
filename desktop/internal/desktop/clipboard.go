@@ -16,12 +16,23 @@ import (
 const clipboardTrayItemMaxWidth = 200
 
 type ClipboardManager struct {
-	services  *service.Services
-	window    *mygo.Window
-	tray      *mygo.Tray
-	onEntries func([]store.ClipboardEntry)
-	onError   func(error)
-	stopWatch func()
+	services         *service.Services
+	window           *mygo.Window
+	tray             *mygo.Tray
+	menu             *mygo.Menu
+	onEntries        func([]store.ClipboardEntry)
+	onError          func(error)
+	stopWatch        func()
+	entries          []store.ClipboardEntry
+	pomodoro         pomodoroTrayState
+	renderedPomodoro pomodoroTrayState
+}
+
+type pomodoroTrayState struct {
+	status    string
+	remaining string
+	canStart  bool
+	start     func()
 }
 
 func NewClipboardManager(services *service.Services) *ClipboardManager {
@@ -48,7 +59,9 @@ func (m *ClipboardManager) Start(
 	})
 	startErr := m.reload()
 
-	menu := newClipboardTrayMenu(nil, m.showWindow, m.copy, m.clearFromTray, mygo.App.Quit)
+	menu := newClipboardTrayMenu(nil, m.pomodoro, m.startTimerFromTray, m.showWindow, m.copy, m.clearFromTray, mygo.App.Quit)
+	m.menu = menu
+	m.renderedPomodoro = m.pomodoro
 	tray, trayErr := mygo.NewTray(mygo.TrayOptions{
 		ID:             "sourcebox-clipboard",
 		Icon:           resources.TrayIcon,
@@ -66,6 +79,13 @@ func (m *ClipboardManager) Start(
 
 func (m *ClipboardManager) Reload() error {
 	return m.reload()
+}
+
+func (m *ClipboardManager) SetPomodoroState(status, remaining string, canStart bool, start func()) {
+	m.pomodoro = pomodoroTrayState{
+		status: status, remaining: remaining, canStart: canStart, start: start,
+	}
+	m.updatePomodoroMenu()
 }
 
 func (m *ClipboardManager) UpdateEntry(id, content string) error {
@@ -108,15 +128,51 @@ func (m *ClipboardManager) reload() error {
 	if err != nil {
 		return err
 	}
-	if m.tray != nil {
-		m.tray.SetMenu(newClipboardTrayMenu(entries, m.showWindow, m.copy, m.clearFromTray, mygo.App.Quit))
-	}
+	m.entries = entries
+	m.updateTrayMenu()
 	if m.onEntries != nil && m.window != nil {
 		m.window.Update(func() {
 			m.onEntries(entries)
 		})
 	}
 	return nil
+}
+
+func (m *ClipboardManager) updateTrayMenu() {
+	if m.tray != nil {
+		m.menu = newClipboardTrayMenu(m.entries, m.pomodoro, m.startTimerFromTray, m.showWindow, m.copy, m.clearFromTray, mygo.App.Quit)
+		m.renderedPomodoro = m.pomodoro
+		m.tray.SetMenu(m.menu)
+	}
+}
+
+func (m *ClipboardManager) updatePomodoroMenu() {
+	if m.menu == nil {
+		return
+	}
+	if item := m.menu.ItemByID("pomodoro-status"); item != nil {
+		if m.renderedPomodoro.status != m.pomodoro.status {
+			item.SetLabel("番茄钟：" + m.pomodoro.status)
+		}
+		if m.renderedPomodoro.remaining != m.pomodoro.remaining {
+			item.SetSubtitle("剩余 " + m.pomodoro.remaining)
+		}
+	}
+	if item := m.menu.ItemByID("pomodoro-start"); item != nil {
+		if pomodoroStartLabel(m.renderedPomodoro.status) != pomodoroStartLabel(m.pomodoro.status) {
+			item.SetLabel(pomodoroStartLabel(m.pomodoro.status))
+		}
+		if m.renderedPomodoro.canStart != m.pomodoro.canStart {
+			item.SetEnabled(m.pomodoro.canStart)
+		}
+	}
+	m.renderedPomodoro = m.pomodoro
+}
+
+func (m *ClipboardManager) startTimerFromTray() {
+	if m.pomodoro.canStart && m.pomodoro.start != nil {
+		m.pomodoro.start()
+	}
 }
 
 func (m *ClipboardManager) copy(content string) {
@@ -160,19 +216,36 @@ func clipboardTrayGroups(entries []store.ClipboardEntry) [5][]store.ClipboardEnt
 
 func newClipboardTrayMenu(
 	entries []store.ClipboardEntry,
+	pomodoro pomodoroTrayState,
+	startTimer func(),
 	showWindow func(),
 	copyContent func(string),
 	clearHistory func(),
 	quit func(),
 ) *mygo.Menu {
 	groups := clipboardTrayGroups(entries)
-	items := make([]*mygo.MenuItem, 0, 8)
+	items := make([]*mygo.MenuItem, 0, 11)
 	items = append(items, &mygo.MenuItem{
 		ID:    "clipboard-show-window",
 		Label: "打开主窗口",
 		Click: func(*mygo.MenuItem, *mygo.Window) {
 			showWindow()
 		},
+	})
+	items = append(items, mygo.Separator(), &mygo.MenuItem{
+		ID:       "pomodoro-start",
+		Label:    pomodoroStartLabel(pomodoro.status),
+		Disabled: !pomodoro.canStart,
+		Click: func(*mygo.MenuItem, *mygo.Window) {
+			if startTimer != nil {
+				startTimer()
+			}
+		},
+	}, &mygo.MenuItem{
+		ID:       "pomodoro-status",
+		Label:    pomodoro.status,
+		Subtitle: "剩余: " + pomodoro.remaining,
+		Disabled: true,
 	})
 	if len(entries) > 0 {
 		items = append(items, mygo.Separator())
@@ -219,6 +292,13 @@ func newClipboardTrayMenu(
 		},
 	})
 	return mygo.NewMenu(items)
+}
+
+func pomodoroStartLabel(status string) string {
+	if status == "已暂停" {
+		return "继续番茄钟"
+	}
+	return "开始番茄钟"
 }
 
 func clipboardMenuLabel(index int, content string) string {

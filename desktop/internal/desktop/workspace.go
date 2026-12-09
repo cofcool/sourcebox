@@ -261,6 +261,7 @@ func (w *Workspace) SetMainWindow(window *mygo.Window) {
 
 func (w *Workspace) SetClipboardManager(manager *ClipboardManager) {
 	w.clipboardManager = manager
+	w.syncPomodoroTray()
 }
 
 func (w *Workspace) SetClipboardEntries(entries []store.ClipboardEntry) {
@@ -657,6 +658,7 @@ func (w *Workspace) timerPage(c *ui.Context) {
 							w.timerWorkMinutes, w.timerBreakMinutes = workMinutes, breakMinutes
 							w.timerWorkInput, w.timerBreakInput = strconv.Itoa(workMinutes), strconv.Itoa(breakMinutes)
 							w.timerRemaining = time.Duration(workMinutes) * time.Minute
+							w.syncPomodoroTray()
 							w.message = "已选择计时规则：" + action.Name
 						}
 					}
@@ -2445,6 +2447,7 @@ func (w *Workspace) loadTimerPreferences() {
 	w.timerWorkMinutes, w.timerBreakMinutes = workMinutes, breakMinutes
 	w.timerWorkInput, w.timerBreakInput = strconv.Itoa(workMinutes), strconv.Itoa(breakMinutes)
 	w.timerRemaining = time.Duration(workMinutes) * time.Minute
+	w.syncPomodoroTray()
 }
 
 func (w *Workspace) setTimerMinutes(workMinutes, breakMinutes int) {
@@ -2453,6 +2456,7 @@ func (w *Workspace) setTimerMinutes(workMinutes, breakMinutes int) {
 	}
 	w.timerWorkMinutes, w.timerBreakMinutes = workMinutes, breakMinutes
 	w.timerRemaining = time.Duration(workMinutes) * time.Minute
+	w.syncPomodoroTray()
 }
 
 func (w *Workspace) startPomodoro() {
@@ -2465,6 +2469,7 @@ func (w *Workspace) startPomodoro() {
 		w.timerDeadline = time.Now().Add(w.timerRemaining)
 		w.timerPhaseStarted = time.Now()
 		w.startTimerTicker()
+		w.syncPomodoroTray()
 		return
 	}
 	workMinutes, err := strconv.Atoi(strings.TrimSpace(w.timerWorkInput))
@@ -2494,6 +2499,7 @@ func (w *Workspace) pausePomodoro() {
 	w.timerRunning = false
 	w.timerPaused = true
 	w.stopTimerTicker()
+	w.syncPomodoroTray()
 }
 
 func (w *Workspace) resetPomodoro() {
@@ -2512,6 +2518,7 @@ func (w *Workspace) resetPomodoro() {
 	w.timerElapsed = 0
 	w.timerRemaining = time.Duration(w.timerWorkMinutes) * time.Minute
 	w.message = "计时已重置。"
+	w.syncPomodoroTray()
 }
 
 func (w *Workspace) saveTimerRule(startAfterSave bool) {
@@ -2542,6 +2549,7 @@ func (w *Workspace) saveTimerRule(startAfterSave bool) {
 	}
 	w.timerSaving = true
 	w.message = "正在保存计时规则…"
+	w.syncPomodoroTray()
 	id, name := w.timerRuleID, strings.TrimSpace(w.timerName)
 	go func() {
 		action, err := w.services.SaveTimerRule(id, name, workMinutes, breakMinutes)
@@ -2549,6 +2557,7 @@ func (w *Workspace) saveTimerRule(startAfterSave bool) {
 			w.timerSaving = false
 			if err != nil {
 				w.message = "保存计时规则失败：" + err.Error()
+				w.syncPomodoroTray()
 				return
 			}
 			w.timerRuleID = action.ID
@@ -2559,6 +2568,8 @@ func (w *Workspace) saveTimerRule(startAfterSave bool) {
 			w.syncAfterSave("计时规则")
 			if startAfterSave {
 				w.beginTimerPhase(true, time.Duration(workMinutes)*time.Minute)
+			} else {
+				w.syncPomodoroTray()
 			}
 		})
 	}()
@@ -2574,6 +2585,7 @@ func (w *Workspace) beginTimerPhase(isWork bool, duration time.Duration) {
 	w.timerPhaseStarted = time.Now()
 	w.timerDeadline = w.timerPhaseStarted.Add(duration)
 	w.startTimerTicker()
+	w.syncPomodoroTray()
 }
 
 func (w *Workspace) startTimerTicker() {
@@ -2611,6 +2623,7 @@ func (w *Workspace) startTimerTicker() {
 					if w.restOverlay != nil {
 						w.restOverlay.Invalidate()
 					}
+					w.syncPomodoroTray()
 				})
 			}
 		}
@@ -2635,6 +2648,7 @@ func (w *Workspace) finishWorkPhase() {
 	w.timerPhaseStarted = time.Now()
 	w.timerDeadline = w.timerPhaseStarted.Add(w.timerRemaining)
 	w.openRestOverlay()
+	w.syncPomodoroTray()
 }
 
 func (w *Workspace) finishBreakPhase() {
@@ -2652,6 +2666,7 @@ func (w *Workspace) finishBreakPhase() {
 	}
 	w.notifyTimer("休息时间结束", "可以开始下一轮专注。", "break")
 	w.message = "休息时间已结束，点击遮罩按钮返回计时器。"
+	w.syncPomodoroTray()
 }
 
 func (w *Workspace) dismissRestOverlay() {
@@ -2662,6 +2677,27 @@ func (w *Workspace) dismissRestOverlay() {
 	w.timerBreakCompleted = false
 	w.timerRemaining = time.Duration(w.timerWorkMinutes) * time.Minute
 	w.message = "休息已结束，点击“开始”启动下一轮专注。"
+	w.syncPomodoroTray()
+}
+
+func (w *Workspace) syncPomodoroTray() {
+	if w.clipboardManager == nil {
+		return
+	}
+	status := "准备开始"
+	switch {
+	case w.timerRunning && w.timerWorkPhase:
+		status = "专注中"
+	case w.timerRunning:
+		status = "休息中"
+	case w.timerPaused:
+		status = "已暂停"
+	case w.timerBreakCompleted:
+		status = "休息结束"
+	}
+	canStart := !w.timerRunning && !w.timerSaving &&
+		(w.restOverlay == nil || w.restOverlay.IsDestroyed())
+	w.clipboardManager.SetPomodoroState(status, formatTimerRemaining(w.timerRemaining), canStart, w.startPomodoro)
 }
 
 func (w *Workspace) saveCurrentTimerPhase() {

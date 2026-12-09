@@ -152,10 +152,10 @@ func (m *ClipboardManager) updatePomodoroMenu() {
 	}
 	if item := m.menu.ItemByID("pomodoro-status"); item != nil {
 		if m.renderedPomodoro.status != m.pomodoro.status {
-			item.SetLabel("番茄钟：" + m.pomodoro.status)
+			item.SetLabel(m.pomodoro.status)
 		}
 		if m.renderedPomodoro.remaining != m.pomodoro.remaining {
-			item.SetSubtitle("剩余 " + m.pomodoro.remaining)
+			item.SetSubtitle("剩余: " + m.pomodoro.remaining)
 		}
 	}
 	if item := m.menu.ItemByID("pomodoro-start"); item != nil {

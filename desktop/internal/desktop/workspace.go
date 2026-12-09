@@ -54,6 +54,8 @@ type Workspace struct {
 	commandDialog             store.SourceboxCommand
 	commandDialogCommand      string
 	commandDialogAlias        string
+	commandAliasStored        bool
+	commandAliasStateError    string
 	commandDialogTags         string
 	commandDialogRemark       string
 	commandTerminal           *terminal.Terminal
@@ -555,6 +557,7 @@ func (w *Workspace) View(c *ui.Context) {
 							w.saveSourceboxCommand()
 						}
 						w.commandRecommendationButton(c, w.commandDialog.ID)
+						w.commandAliasButton(c)
 						if ui.Button(c, "取消").Clicked() {
 							w.closeCommandEditor()
 						}
@@ -1438,6 +1441,8 @@ func (w *Workspace) openCommandEditor(command *store.SourceboxCommand) {
 		w.commandDialog = store.SourceboxCommand{}
 		w.commandDialogCommand = ""
 		w.commandDialogAlias = ""
+		w.commandAliasStored = false
+		w.commandAliasStateError = ""
 		w.commandDialogTags = ""
 		w.commandDialogRemark = ""
 	} else {
@@ -1446,6 +1451,7 @@ func (w *Workspace) openCommandEditor(command *store.SourceboxCommand) {
 		w.commandDialogAlias = sourceboxString(command.Alias)
 		w.commandDialogTags = strings.Join(command.Tags, ", ")
 		w.commandDialogRemark = sourceboxString(command.Remark)
+		w.refreshCommandAliasState()
 	}
 	w.commandTerminalStatus = ""
 	w.commandDialogOpen = true
@@ -1484,7 +1490,58 @@ func (w *Workspace) saveSourceboxCommand() {
 	w.commandDialogRemark = sourceboxString(saved.Remark)
 	w.commandSearchKey = ""
 	w.message = "服务器命令已保存。"
+	w.refreshCommandAliasState()
 	w.syncAfterSave("服务器命令")
+}
+
+func (w *Workspace) commandAliasButton(c *ui.Context) {
+	alias := strings.TrimSpace(sourceboxString(w.commandDialog.Alias))
+	commandID := strings.TrimSpace(sourceboxString(w.commandDialog.ID))
+	aliasIsCurrent := strings.TrimSpace(w.commandDialogAlias) == alias &&
+		strings.TrimSpace(w.commandDialogCommand) == strings.TrimSpace(w.commandDialog.Cmd)
+	label := "设为别名"
+	if w.commandAliasStored {
+		label = "取消别名"
+	}
+	disabled := commandID == "" || alias == "" || !aliasIsCurrent || w.commandAliasStateError != ""
+	if ui.Button(c, label).Disabled(disabled).Clicked() {
+		var err error
+		if w.commandAliasStored {
+			err = w.services.RemoveSourceboxCommandAlias(alias, w.commandDialog.Cmd)
+		} else {
+			err = w.services.SetSourceboxCommandAlias(alias, w.commandDialog.Cmd)
+		}
+		if err != nil {
+			w.message = "更新命令别名失败：" + err.Error()
+			return
+		}
+		w.refreshCommandAliasState()
+		if w.commandAliasStateError != "" {
+			return
+		}
+		if w.commandAliasStored {
+			w.message = "命令已设为别名。"
+		} else {
+			w.message = "命令别名已取消。"
+		}
+	}
+}
+
+func (w *Workspace) refreshCommandAliasState() {
+	w.commandAliasStored = false
+	w.commandAliasStateError = ""
+	alias := strings.TrimSpace(sourceboxString(w.commandDialog.Alias))
+	commandID := strings.TrimSpace(sourceboxString(w.commandDialog.ID))
+	if alias == "" || commandID == "" {
+		return
+	}
+	stored, err := w.services.SourceboxCommandAliasStored(alias, w.commandDialog.Cmd)
+	if err != nil {
+		w.commandAliasStateError = err.Error()
+		w.message = "读取命令别名失败：" + err.Error()
+		return
+	}
+	w.commandAliasStored = stored
 }
 
 func (w *Workspace) commandRecommendationButton(c *ui.Context, commandID *string) {
@@ -2769,10 +2826,10 @@ func (w *Workspace) openRestOverlay() {
 func (w *Workspace) restView(c *ui.Context) {
 	ui.Column(c).Fill().Center().Gap(24).Padding(24).Background(ui.RGB(17, 24, 39)).Children(func() {
 		title := "休息时间"
-		buttonLabel := "休息结束后可关闭遮罩"
+		buttonLabel := "结束休息"
 		if w.timerBreakCompleted {
 			title = "休息时间结束"
-			buttonLabel = "关闭遮罩，返回计时器"
+			buttonLabel = "结束休息"
 		}
 		ui.Text(c, title).FontSize(28).Bold().TextColor(ui.RGB(255, 255, 255))
 		ui.Text(c, formatTimerRemaining(w.timerRemaining)).FontSize(72).Bold().TextColor(ui.RGB(255, 255, 255))

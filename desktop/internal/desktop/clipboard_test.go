@@ -42,20 +42,25 @@ func TestClipboardTrayMenuShowsOnlyPopulatedGroups(t *testing.T) {
 	if len(items) != 11 {
 		t.Fatalf("menu has %d items, want open, timer controls, 2 groups, separators, clear, and exit actions", len(items))
 	}
-	if items[0].Label != "打开主窗口" || items[2].Label != "番茄钟：专注中" ||
-		items[2].Subtitle != "剩余 39:59" || items[3].Label != "开始番茄钟" ||
-		items[5].Label != "1-10" || len(items[5].Submenu) != 10 ||
-		items[6].Label != "11-20" || len(items[6].Submenu) != 3 {
+	start := menu.ItemByID("pomodoro-start")
+	status := menu.ItemByID("pomodoro-status")
+	firstGroup := menu.ItemByID("clipboard-group-1")
+	secondGroup := menu.ItemByID("clipboard-group-2")
+	if items[0].Label != "打开主窗口" || status == nil || status.Label != "专注中" ||
+		status.Subtitle != "剩余: 39:59" || start == nil || start.Label != "开始番茄钟" ||
+		firstGroup == nil || firstGroup.Label != "1-10" || len(firstGroup.Submenu) != 10 ||
+		secondGroup == nil || secondGroup.Label != "11-20" || len(secondGroup.Submenu) != 3 {
 		t.Fatalf("populated tray menu = %+v", items)
 	}
 	items[0].Click(items[0], nil)
 	if !showCalled {
 		t.Fatal("open window menu item did not invoke its action")
 	}
-	if items[10].Label != "退出" {
-		t.Fatalf("exit menu item = %+v", items[10])
+	exit := menu.ItemByID("clipboard-quit")
+	if exit == nil || exit.Label != "退出" {
+		t.Fatalf("exit menu item = %+v", exit)
 	}
-	items[10].Click(items[10], nil)
+	exit.Click(exit, nil)
 	if !quitCalled {
 		t.Fatal("exit menu item did not invoke quit")
 	}
@@ -64,7 +69,8 @@ func TestClipboardTrayMenuShowsOnlyPopulatedGroups(t *testing.T) {
 		func() {}, func(string) {}, func() {}, func() {})
 	emptyItems := emptyMenu.Items()
 	if len(emptyItems) != 7 || emptyItems[0].Label != "打开主窗口" ||
-		emptyItems[4].Label != "清除历史" || emptyItems[6].Label != "退出" {
+		emptyMenu.ItemByID("clipboard-clear-history").Label != "清除历史" ||
+		emptyMenu.ItemByID("clipboard-quit").Label != "退出" {
 		t.Fatalf("empty clipboard menu = %+v", emptyItems)
 	}
 }
@@ -76,18 +82,18 @@ func TestPomodoroTrayStartActionReflectsAvailability(t *testing.T) {
 		start: func() { started = true },
 	}
 	menu := newClipboardTrayMenu(nil, state, func() { state.start() }, func() {}, func(string) {}, func() {}, func() {})
-	items := menu.Items()
-	if items[3].Label != "继续番茄钟" || items[3].Disabled {
-		t.Fatalf("paused timer start action = %+v", items[3])
+	start := menu.ItemByID("pomodoro-start")
+	if start == nil || start.Label != "继续番茄钟" || start.Disabled {
+		t.Fatalf("paused timer start action = %+v", start)
 	}
-	items[3].Click(items[3], nil)
+	start.Click(start, nil)
 	if !started {
 		t.Fatal("tray start action did not invoke timer callback")
 	}
 
 	state.canStart = false
 	menu = newClipboardTrayMenu(nil, state, func() { state.start() }, func() {}, func(string) {}, func() {}, func() {})
-	if !menu.Items()[3].Disabled {
+	if !menu.ItemByID("pomodoro-start").Disabled {
 		t.Fatal("start action is enabled while the timer cannot be started")
 	}
 }
@@ -106,7 +112,7 @@ func TestPomodoroTrayUpdatesInPlace(t *testing.T) {
 	}
 	status := menu.ItemByID("pomodoro-status")
 	start := menu.ItemByID("pomodoro-start")
-	if status == nil || status.Label != "番茄钟：专注中" || status.Subtitle != "剩余 39:59" {
+	if status == nil || status.Label != "专注中" || status.Subtitle != "剩余: 39:59" {
 		t.Fatalf("updated pomodoro status = %+v", status)
 	}
 	if start == nil || start.IsEnabled() {

@@ -16,11 +16,7 @@ import java.time.format.DateTimeFormatter;
 public class CommandIndex {
 
     public static Router buildRouter(Vertx vertx) {
-        var commandService = new CommandService(
-            vertx,
-            App.globalCfgDir("commands.json"),
-            App.globalCfgDir("alias")
-        );
+        var commandService = new CommandService(vertx);
         var router = VertxUtils.createBodyRouter(vertx);
 
         router.get("/quick").respond(r -> {
@@ -57,8 +53,6 @@ public class CommandIndex {
             .respond(r -> commandService.save(r.body().asPojo(CommandRecord.class).cmd()));
 
         router.delete("/:id").respond(r -> commandService.delete(r.pathParam("id")));
-
-        router.get("/store/:q").respond(r -> commandService.store(r.pathParam("q")));
 
         router.get().respond(r -> {
             MultiMap map = r.queryParams();

@@ -20,30 +20,12 @@ import java.util.stream.Collectors;
 @CustomLog
 public class CommandService {
 
-    private static final List<CommandRecord> INIT_CMDS;
-
-    static {
-        List<String> tags = List.of("#sourcebox");
-        INIT_CMDS = List.of(
-            CommandRecord.builder().cmd("sourcebox --tool=cHelper").alias("@helper").tags(tags).build(),
-            CommandRecord.builder().cmd("sourcebox --tool=converts --cmd=now").alias("@mnow").tags(tags).build(),
-            CommandRecord.builder().cmd("sourcebox --tool=converts --cmd=md5").alias("@mmd5").tags(tags).build(),
-            CommandRecord.builder().cmd("sourcebox --tool=converts --cmd=hdate").alias("@mhdate").tags(tags).build(),
-            CommandRecord.builder().cmd("sourcebox --tool=converts --cmd=timesp").alias("@mtimesp").tags(tags).build(),
-            CommandRecord.builder().cmd("sourcebox --tool=converts --cmd=lower").alias("@mlower").tags(tags).build(),
-            CommandRecord.builder().cmd("sourcebox --tool=converts --cmd=upper").alias("@mupper").tags(tags).build()
-        );
-    }
-
     private final SqlRepository<CommandRecord> repository;
-    private final String aliasPath;
     private final LuceneSearchService searchService;
 
-    public CommandService(Vertx vertx, String path, String aliasPath) {
+    public CommandService(Vertx vertx) {
         repository = RepositoryUtil.getRepository(CommandRecord.class);
         searchService = LuceneSearchService.get(vertx);
-        loadOrInitData(path);
-        this.aliasPath = aliasPath;
     }
 
     public Future<CommandRecord> save(CommandRecord command) {
@@ -153,32 +135,6 @@ public class CommandService {
             .compose(deleted -> searchService.delete("command", alias).map(deleted));
     }
 
-    public Future<Boolean> store(String alias) {
-        QueryBuilder builder = QueryBuilder.builder().select().from(CommandRecord.class)
-            .limit(200);
-        if (alias == null || "ALL".equals(alias)) {
-            builder.and("id like '@%'");
-        }
-        return find(builder, alias)
-            .compose(i -> {
-                try {
-                    File file = new File(aliasPath);
-                    FileUtils.write(
-                        file,
-                        i.stream().map(CommandRecord::makeAlias)
-                            .filter(a -> !a.isBlank())
-                            .collect(Collectors.joining("\n")),
-                        StandardCharsets.UTF_8
-                    );
-                    log.info("Update {0} alias to {1}", alias, file.getAbsolutePath());
-                    return Future.succeededFuture(true);
-                } catch (IOException e) {
-                    throw new RuntimeException("Update " + aliasPath + " file error", e);
-                }
-            })
-            .onFailure(e -> log.error("Store alias error", e));
-    }
-
     public Future<?> importHis(ImportParam param) {
         return Future.join(
                 new HistoryReader(param)
@@ -205,50 +161,6 @@ public class CommandService {
             )
             .onFailure(e -> log.error("Import history error", e))
             .onSuccess(r -> log.info("Import history ok"));
-    }
-
-    private void loadOrInitData(String path) {
-        Future<Void> dataLoaded = Future.succeededFuture();
-        try {
-            var file = new File(path);
-            if (file.exists()) {
-                log.info("Import old commands");
-                var data = JsonUtil.toPojoList(FileUtils.readFileToByteArray(file), Command.class)
-                    .stream()
-                    .map(i -> new CommandRecord(
-                            i.id(), i.cmd(), i.alias(), i.tags(),
-                            "", 0,
-                            LocalDateTime.now(), LocalDateTime.now()
-                        )
-                    )
-                    .toList();
-                if (!data.isEmpty()) {
-                    dataLoaded = repository.save(data)
-                    .onSuccess(i -> {
-                        var np = path + ".bak";
-                        var s = file.renameTo(new File(np));
-                        if (!s) {
-                            log.error("rename old command data " + np + " error");
-                        }
-                    })
-                    .onFailure(e -> log.error("save old command data error", e));
-                }
-            }
-        } catch (IOException e) {
-            log.error("load old command data error", e);
-        }
-        dataLoaded
-            .compose(ignored -> repository.count(QueryBuilder.builder().count().from(CommandRecord.class)))
-            .compose(count -> {
-                if (count == 0) {
-                    log.info("Init default commands");
-                    return repository.save(INIT_CMDS);
-                }
-                return Future.succeededFuture();
-            })
-            .compose(ignored -> repository.find())
-            .compose(commands -> Future.all(commands.stream().map(searchService::indexCommand).toList()).mapEmpty())
-            .onFailure(error -> log.error("Initialize command search index failed", error));
     }
 
     public Future<List<String>> exportHis() {

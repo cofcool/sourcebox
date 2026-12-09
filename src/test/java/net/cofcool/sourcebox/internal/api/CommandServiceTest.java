@@ -36,11 +36,7 @@ class CommandServiceTest extends BaseTest {
     static void setup(Vertx vertx, VertxTestContext testContext) {
         LoggerFactory.setDebug(true);
         SqlRepository.init(vertx);
-        commandManager = new CommandService(
-            vertx,
-            FilenameUtils.concat(file.getAbsolutePath(), "cmd.json"),
-            FilenameUtils.concat(file.getAbsolutePath(), ".mytools")
-        );
+        commandManager = new CommandService(vertx);
         commandManager
             .save("@mymd5 mytool --tool=converts --cmd=md5 #md5 #my")
             .compose(i -> commandManager.save("kafka --list --cmd=md5 #kafka"))
@@ -78,33 +74,6 @@ class CommandServiceTest extends BaseTest {
                 Assertions.assertFalse(r.isEmpty());
                 testContext.completeNow();
             })));
-    }
-
-    @Test
-    void store(Vertx vertx, VertxTestContext testContext) throws IOException {
-        commandManager.store("ALL").onComplete(testContext.succeeding(r -> testContext.verify(() -> {
-            assertTrue(r);
-            List<String> strings;
-            try {
-                strings = FileUtils.readLines(
-                    new File(FilenameUtils.concat(file.getAbsolutePath(), ".mytools")),
-                    StandardCharsets.UTF_8
-                );
-            } catch (IOException e) {
-                throw new RuntimeException(e);
-            }
-            assertFalse(strings.isEmpty());
-
-            var flag = false;
-            for (String s : strings) {
-                if (!flag) {
-                    flag = s.equals("alias mymd5='mytool --tool=converts --cmd=md5'");
-                }
-            }
-            assertTrue(flag);
-            testContext.completeNow();
-        })));
-
     }
 
     @Test

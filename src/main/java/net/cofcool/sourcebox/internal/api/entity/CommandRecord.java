@@ -15,6 +15,8 @@ import net.cofcool.sourcebox.util.TableInfoHelper.ID;
 import net.cofcool.sourcebox.util.Utils;
 import org.apache.commons.lang3.StringUtils;
 
+import javax.annotation.Nullable;
+
 @Builder
 @Entity(name = "command_record")
 public record CommandRecord(
@@ -60,13 +62,12 @@ public record CommandRecord(
         this.updateTime = updateTime;
     }
 
-    public String makeAlias() {
-        var s = alias;
+    public @Nullable String makeAlias() {
         if (alias == null) {
-            s = id;
+           return null;
         }
         return "alias "
-            + s.substring(1)
+            + alias.substring(1)
             + "='"
             + cmd
             + "'";

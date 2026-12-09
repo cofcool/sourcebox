@@ -1,11 +1,13 @@
 package net.cofcool.sourcebox.internal;
 
+import io.vertx.core.Future;
 import lombok.CustomLog;
 import lombok.SneakyThrows;
 import net.cofcool.sourcebox.*;
 import net.cofcool.sourcebox.internal.api.CommandService.ImportParam;
 import net.cofcool.sourcebox.internal.api.entity.CommandRecord;
 import net.cofcool.sourcebox.internal.api.entity.ListData;
+import net.cofcool.sourcebox.util.QueryBuilder;
 import net.cofcool.sourcebox.util.Utils;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -15,18 +17,33 @@ import org.jline.terminal.Terminal;
 import org.jline.terminal.TerminalBuilder;
 
 import java.io.File;
+import java.io.IOException;
 import java.net.URLEncoder;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpRequest.Builder;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
-import java.util.Set;
+import java.util.*;
 import java.util.stream.Collectors;
 
 @CustomLog
 public class CommandHelper implements WebTool {
 
     private static final String TMP_TSB_D_TMP_JSONL = System.getProperty("java.io.tmpdir") + File.separator + "tsb-d-tmp.jsonl";
+
+    private static final Map<String, String> INIT_CMDS;
+
+    static {
+        INIT_CMDS = Map.of(
+            "@helper", "sourcebox --tool=cHelper",
+            "@mnow", "sourcebox --tool=converts --cmd=now",
+            "@mmd5", "sourcebox --tool=converts --cmd=md5",
+            "@mhdate", "sourcebox --tool=converts --cmd=hdate",
+            "@mtimesp", "sourcebox --tool=converts --cmd=timesp",
+            "@mlower", "sourcebox --tool=converts --cmd=lower",
+            "@mupper", "sourcebox --tool=converts --cmd=upper"
+        );
+    }
+
     private ToolContext toolContext;
 
     @Override
@@ -63,7 +80,9 @@ public class CommandHelper implements WebTool {
 
         var store = args.readArg("store");
         if (store.isPresent()) {
-            getRequestLocalData("/cmd/store/"+ URLEncoder.encode(store.val(), StandardCharsets.UTF_8), Boolean.class);
+            var q = "/cmd/quick?q=" + URLEncoder.encode(store.val(), StandardCharsets.UTF_8);
+            var data = getRequestLocalData(q, Commands.class);
+            store(data);
             return;
         }
 
@@ -98,6 +117,36 @@ public class CommandHelper implements WebTool {
 
         if (toolContext.runnerType() == RunnerType.CLI) {
             new InteractiveShell().launch();
+        }
+    }
+
+    void store(List<CommandRecord> newAlias) {
+        var newAliasMap = newAlias.stream()
+            .filter(c -> StringUtils.isNotBlank(c.alias()))
+            .collect(Collectors.toMap(CommandRecord::alias, CommandRecord::cmd));
+        try {
+            File file = new File(App.globalCfgDir("alias"));
+            if (file.exists()) {
+                FileUtils.readLines(file, StandardCharsets.UTF_8).forEach(line -> {
+                    var split = line.split("=", 2);
+                    if (split.length == 2) {
+                        newAliasMap.putIfAbsent(
+                            "@" + split[0].replace("alias ", ""),
+                            split[1].substring(1, split[1].length() - 1)
+                        );
+                    }
+                });
+            } else {
+                newAliasMap.putAll(INIT_CMDS);
+            }
+            FileUtils.write(
+                file,
+                String.join("\n", newAliasMap.entrySet().stream().map(e -> "alias " + e.getKey().substring(1) + "='" + e.getValue()+ "'").toList()),
+                StandardCharsets.UTF_8
+            );
+            log.info("Update {0} alias to {1}", newAliasMap.size(), file.getAbsolutePath());
+        } catch (IOException e) {
+            throw new RuntimeException("Update alias file error", e);
         }
     }
 

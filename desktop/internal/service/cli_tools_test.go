@@ -17,7 +17,7 @@ func TestLoadArgumentsAndBuildTerminalCommand(t *testing.T) {
 	executable := filepath.Join(t.TempDir(), "sourcebox")
 	script := `#!/bin/sh
 if [ "$1" = "--jsonArgs=converts" ]; then
-  printf '%s\n' '[{"key":"cmd","desc":"Operation","val":"md5","required":true,"demo":"md5"},{"key":"in","desc":"Input","val":"","required":false,"demo":"hello"}]'
+  printf '%s\n' '[{"key":"cmd","desc":"Operation","val":"md5","required":true,"demo":"md5","fileType":"none"},{"key":"in","desc":"Input","val":"","required":false,"demo":"hello"},{"key":"files","desc":"Input files","val":"","required":false,"demo":"","fileType":"file"},{"key":"folder","desc":"Input directory","val":"","required":false,"demo":"","fileType":"folder"}]'
   exit 0
 fi
 printf '%s\n' "$@"
@@ -30,9 +30,10 @@ printf '%s\n' "$@"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(arguments) != 2 || arguments[0].Key != "cmd" || !arguments[0].Required ||
+	if len(arguments) != 4 || arguments[0].Key != "cmd" || !arguments[0].Required ||
 		arguments[0].Description != "Operation" || arguments[0].DefaultValue != "md5" ||
-		arguments[1].DefaultValue != "" {
+		arguments[0].FileType != "none" || arguments[1].DefaultValue != "" ||
+		arguments[2].FileType != "file" || arguments[3].FileType != "folder" {
 		t.Fatalf("loaded CLI arguments = %+v", arguments)
 	}
 	db, err := store.Open(t.TempDir())

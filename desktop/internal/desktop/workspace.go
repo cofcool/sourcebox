@@ -1223,25 +1223,32 @@ func (w *Workspace) cliToolPage(c *ui.Context, id string) {
 			}
 			for _, argument := range tool.Arguments {
 				value := w.cliToolValues[tool.ID][argument.Key]
-				isFilePath, description := cliArgumentDescription(argument.Description)
 				label := "--" + argument.Key
 				if argument.Required {
 					label += " *"
 				}
 				ui.Column(c).FillWidth().Gap(5).Children(func() {
 					ui.Text(c, label).FontSize(13).Bold()
-					if isFilePath {
+					switch argument.FileType {
+					case "file":
 						ui.Row(c).FillWidth().Gap(8).Children(func() {
 							ui.TextInput(c, value).Placeholder(argument.Demo).Grow(1)
 							if ui.Button(c, "选择文件").Clicked() {
-								w.selectCLIToolFile(value)
+								w.selectCLIToolPath(value, argument.FileType)
 							}
 						})
-					} else {
+					case "folder":
+						ui.Row(c).FillWidth().Gap(8).Children(func() {
+							ui.TextInput(c, value).Placeholder(argument.Demo).Grow(1)
+							if ui.Button(c, "选择目录").Clicked() {
+								w.selectCLIToolPath(value, argument.FileType)
+							}
+						})
+					default:
 						ui.TextInput(c, value).Placeholder(argument.Demo).FillWidth()
 					}
-					if description != "" {
-						ui.Text(c, description).FontSize(11)
+					if argument.Description != "" {
+						ui.Text(c, argument.Description).FontSize(11)
 					}
 				})
 			}
@@ -1261,27 +1268,29 @@ func (w *Workspace) cliToolPage(c *ui.Context, id string) {
 	})
 }
 
-func cliArgumentDescription(description string) (filePath bool, helpText string) {
-	const filePathPrefix = "filepath: "
-	if strings.HasPrefix(description, filePathPrefix) {
-		return true, strings.TrimPrefix(description, filePathPrefix)
+func (w *Workspace) selectCLIToolPath(value *string, fileType string) {
+	isFolder := fileType == "folder"
+	title, itemType := "选择文件", "文件"
+	if isFolder {
+		title, itemType = "选择目录", "目录"
 	}
-	return false, description
-}
-
-func (w *Workspace) selectCLIToolFile(value *string) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Parent:    w.mainWindow,
-		Title:     "选择文件",
-		Directory: true,
+		Title:     title,
+		Directory: isFolder,
+		Multiple:  fileType == "file",
 	})
 	if err != nil {
-		w.message = "选择文件失败：" + err.Error()
+		w.message = "选择" + itemType + "失败：" + err.Error()
 		return
 	}
 	if len(paths) > 0 {
-		*value = paths[0]
+		*value = cliSelectedPathValue(paths)
 	}
+}
+
+func cliSelectedPathValue(paths []string) string {
+	return strings.Join(paths, ",")
 }
 
 func (w *Workspace) loadCLIToolArguments(toolID string) {

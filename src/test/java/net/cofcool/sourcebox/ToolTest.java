@@ -100,4 +100,20 @@ class ToolTest {
         }
     }
 
+    @Test
+    void argFileTypeDefaultsAndSurvivesPrefixRemoval() {
+        var defaultArg = new Arg("name", null, "description", false, null);
+        Assertions.assertEquals(Tool.FileType.none, defaultArg.fileType());
+
+        var fileArg = new Arg("input", null, "input file", false, null, Tool.FileType.file);
+        var folderArg = new Arg("output", null, "output directory", false, null, Tool.FileType.folder);
+        var args = new Args()
+            .arg(new Arg("demo.input", fileArg.val(), fileArg.desc(), fileArg.required(), fileArg.demo(), fileArg.fileType()))
+            .arg(new Arg("demo.output", folderArg.val(), folderArg.desc(), folderArg.required(), folderArg.demo(), folderArg.fileType()))
+            .removePrefix("demo");
+
+        Assertions.assertEquals(Tool.FileType.file, args.readArg("input").fileType());
+        Assertions.assertEquals(Tool.FileType.folder, args.readArg("output").fileType());
+    }
+
 }

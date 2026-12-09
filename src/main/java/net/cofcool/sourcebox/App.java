@@ -3,6 +3,7 @@ package net.cofcool.sourcebox;
 import java.util.Comparator;
 import net.cofcool.sourcebox.Tool.Arg;
 import net.cofcool.sourcebox.Tool.Args;
+import net.cofcool.sourcebox.Tool.FileType;
 import net.cofcool.sourcebox.Tool.RunnerType;
 import net.cofcool.sourcebox.logging.ConsoleLogger;
 import net.cofcool.sourcebox.logging.Logger;
@@ -125,7 +126,7 @@ public class App {
                     return configured != null && configured.val() != null
                         ? new Arg(
                             argument.key(), configured.val(), argument.desc(),
-                            argument.required(), argument.demo()
+                            argument.required(), argument.demo(), argument.fileType()
                         )
                         : argument;
                 })
@@ -310,6 +311,7 @@ public class App {
         sb.append("_sourcebox_completion() {\n");
         sb.append("  local cur=${COMP_WORDS[COMP_CWORD]}\n");
         sb.append("  local i\n");
+        sb.append("  local pathOpt=\"\" pathCur=\"$cur\" pathType=\"\" candidate prev\n");
         String toolList = App.ALL_TOOLS.stream().map(t -> t.name().name()).collect(Collectors.joining(" "));
         sb.append("  local TOOLS=\"").append(toolList).append("\"\n");
         sb.append("  local GLOBAL_OPTS=\"--help --tool --mode --cfg --debug --archive --defaultConfig --completion --completionOut\"\n\n");
@@ -328,6 +330,34 @@ public class App {
         sb.append("  for i in \"${COMP_WORDS[@]}\"; do\n");
         sb.append("    case \"$i\" in --tool=*) selTool=${i#--tool=}; break;; esac\n");
         sb.append("  done\n");
+        sb.append("  if [[ -n $selTool ]]; then\n");
+        sb.append("    if [[ $cur == --*=* ]]; then\n");
+        sb.append("      pathOpt=${cur%%=*}\n");
+        sb.append("      pathCur=${cur#*=}\n");
+        sb.append("    elif (( COMP_CWORD > 0 )); then\n");
+        sb.append("      prev=${COMP_WORDS[COMP_CWORD-1]}\n");
+        sb.append("      if [[ $prev == --* ]]; then pathOpt=$prev; fi\n");
+        sb.append("    fi\n");
+        sb.append("    case \"$selTool:$pathOpt\" in\n");
+        for (Tool t : App.ALL_TOOLS) {
+            for (Arg arg : t.config().values()) {
+                if (arg.fileType() != FileType.none) {
+                    sb.append("      ").append(t.name().name()).append(":--").append(arg.key())
+                        .append(") pathType=\"").append(arg.fileType().name()).append("\";;\n");
+                }
+            }
+        }
+        sb.append("    esac\n");
+        sb.append("    if [[ -n $pathType ]]; then\n");
+        sb.append("      if [[ $cur == --*=* ]]; then pathOpt=\"${pathOpt}=\"; else pathOpt=\"\"; fi\n");
+        sb.append("      if [[ $pathType == folder ]]; then\n");
+        sb.append("        while IFS= read -r candidate; do COMPREPLY+=(\"${pathOpt}${candidate}\"); done < <(compgen -d -- \"$pathCur\")\n");
+        sb.append("      else\n");
+        sb.append("        while IFS= read -r candidate; do COMPREPLY+=(\"${pathOpt}${candidate}\"); done < <(compgen -f -- \"$pathCur\")\n");
+        sb.append("      fi\n");
+        sb.append("      return\n");
+        sb.append("    fi\n");
+        sb.append("  fi\n");
         sb.append("  if [[ -n $selTool ]]; then\n");
         sb.append("    case \"$selTool\" in\n");
         for (Tool t : App.ALL_TOOLS) {
@@ -375,7 +405,14 @@ public class App {
             sb.append("        ").append(name).append(")\n");
             sb.append("          _arguments \\\n");
             for (Arg arg : t.config().values()) {
-                String option = "--" + arg.key() + "=[" + escapeZshSingleQuotedText(arg.desc()) + "]";
+                String option = "--" + arg.key() + "=[" + escapeZshSingleQuotedText(arg.desc());
+                if (arg.fileType() == FileType.file) {
+                    option += "]:file:_files";
+                } else if (arg.fileType() == FileType.folder) {
+                    option += "]:directory:_files -/";
+                } else {
+                    option += "]";
+                }
                 sb.append("            '").append(option).append("' \\\n");
             }
             sb.append("            '*: :->rest'\n");

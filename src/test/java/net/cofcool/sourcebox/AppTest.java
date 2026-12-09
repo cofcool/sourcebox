@@ -59,6 +59,23 @@ class AppTest {
     }
 
     @Test
+    void completionUsesFileTypesForPathSuggestions() throws Exception {
+        var bashFile = new File(file, "sourcebox-bash-completion");
+        var zshFile = new File(file, "sourcebox-zsh-completion");
+        App.generateCompletion("bash", bashFile.getAbsolutePath(), "sourcebox");
+        App.generateCompletion("zsh", zshFile.getAbsolutePath(), "sourcebox");
+
+        var bash = Files.readString(bashFile.toPath());
+        var zsh = Files.readString(zshFile.toPath());
+        Assertions.assertTrue(bash.contains("htmlDown:--urlFile) pathType=\"file\";;"));
+        Assertions.assertTrue(bash.contains("htmlDown:--folder) pathType=\"folder\";;"));
+        Assertions.assertTrue(bash.contains("compgen -f -- \"$pathCur\""));
+        Assertions.assertTrue(bash.contains("compgen -d -- \"$pathCur\""));
+        Assertions.assertTrue(zsh.contains("--urlFile=[link file path]:file:_files"));
+        Assertions.assertTrue(zsh.contains("--folder=[html file folder path]:directory:_files -/"));
+    }
+
+    @Test
     void jsonArgsReadsToolDefaultsFromGlobalConfig() throws Exception {
         Files.writeString(new File(file, "mytool.cfg").toPath(), "converts.cmd=md5\n");
         var originalOut = System.out;

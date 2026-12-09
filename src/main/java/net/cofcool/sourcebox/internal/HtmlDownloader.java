@@ -422,13 +422,13 @@ public class HtmlDownloader implements Tool {
     public Args config() {
         return new Args()
             .arg(new Arg("url", null, "link string", false, "'{}'"))
-            .arg(new Arg("urlFile", null, "filepath: link file path", false, "./demo.txt"))
+            .arg(new Arg("urlFile", null, "link file path", false, "./demo.txt", Tool.FileType.file))
             .arg(new Arg("img", "false", "download images, false or path expression", false, null))
             .arg(new Arg("outType", OutputType.html.name(), "output file type: " + Arrays.toString(OutputType.values()), false, null))
             .arg(new Arg("filter", null, "title filter", false, "demo"))
             .arg(new Arg("depth", "1", "link depth", false, null))
             .arg(new Arg("proxy", null, "request proxy", false, "127.0.0.1:8087"))
-            .arg(new Arg("out", "./", "filepath: output folder", false, null))
+            .arg(new Arg("out", "./", "output folder", false, null, Tool.FileType.folder))
             .arg(new Arg("stdin", "false", "read from stdin", false, null))
             .arg(new Arg("clean", "false", "remove css or javascript", false, null))
             .arg(new Arg("cleanexp", null, "clean element by CSS-like element selector", false, "a[href]"))
@@ -436,7 +436,7 @@ public class HtmlDownloader implements Tool {
             .arg(new Arg("webDriver", null, "firefox web driver path", false, "/usr/local/bin/geckodriver"))
             .arg(new Arg("waitexp", null, "wait element by CSS-like element selector", false, "a[href]"))
             .arg(new Arg("hrefFilter", null, "sub-link filter", false, "demo"))
-            .arg(new Arg("folder", null, "filepath: html file folder path", false, null))
+            .arg(new Arg("folder", null, "html file folder path", false, null, Tool.FileType.folder))
             .runnerTypes(Set.of(RunnerType.CLI, RunnerType.GUI));
     }
 

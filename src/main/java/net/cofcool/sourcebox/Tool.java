@@ -30,11 +30,23 @@ public interface Tool {
         return LoggerFactory.getLogger(getClass());
     }
 
-    record Arg(String key, String val, String desc, boolean required, String demo) implements
+    enum FileType {
+        none, file, folder
+    }
+
+    record Arg(String key, String val, String desc, boolean required, String demo, FileType fileType) implements
         Shareable {
 
+        public Arg {
+            fileType = fileType == null ? FileType.none : fileType;
+        }
+
+        public Arg(String key, String val, String desc, boolean required, String demo) {
+            this(key, val, desc, required, demo, FileType.none);
+        }
+
         public Arg(String key, String val) {
-            this(key, val, null, false, null);
+            this(key, val, null, false, null, FileType.none);
         }
 
         @JsonIgnore
@@ -73,7 +85,7 @@ public interface Tool {
         }
 
         public static Arg of(String key, String val) {
-            return new Arg(key, val, null, false, null);
+            return new Arg(key, val, null, false, null, FileType.none);
         }
 
     }
@@ -222,7 +234,7 @@ public interface Tool {
             newRags.aliasInterceptors.putAll(aliasInterceptors);
             forEach((k, v) -> {
                 if (k.startsWith(prefix + ".") && !k.equals(prefix)) {
-                    newRags.arg(new Arg(k.substring(prefix.length() + 1), v.val, v.desc, v.required, v.demo));
+                    newRags.arg(new Arg(k.substring(prefix.length() + 1), v.val, v.desc, v.required, v.demo, v.fileType));
                 } else {
                     newRags.arg(v);
                 }

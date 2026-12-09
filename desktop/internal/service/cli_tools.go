@@ -21,6 +21,7 @@ type CLIToolArgument struct {
 	DefaultValue string `json:"val"`
 	Required     bool   `json:"required"`
 	Demo         string `json:"demo"`
+	FileType     string `json:"fileType"`
 }
 
 type CLITool struct {

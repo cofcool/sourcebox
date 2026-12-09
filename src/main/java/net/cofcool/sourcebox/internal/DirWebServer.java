@@ -10,6 +10,7 @@ import io.vertx.ext.web.handler.LoggerHandler;
 import io.vertx.ext.web.handler.StaticHandler;
 import lombok.CustomLog;
 import net.cofcool.sourcebox.App;
+import net.cofcool.sourcebox.Tool;
 import net.cofcool.sourcebox.ToolName;
 import net.cofcool.sourcebox.ToolRunner;
 import net.cofcool.sourcebox.WebTool;
@@ -55,7 +56,7 @@ public class DirWebServer implements WebTool {
     @Override
     public Args config() {
         return new Args()
-            .arg(new Arg("root", System.getProperty("user.dir"), "filepath: web server root directory", false, null))
+            .arg(new Arg("root", System.getProperty("user.dir"), "web server root directory", false, null, Tool.FileType.folder))
             .runnerTypes(Set.of(RunnerType.CLI, RunnerType.GUI))
             .alias("dir", name(), "root", null);
     }

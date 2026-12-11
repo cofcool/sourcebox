@@ -272,6 +272,42 @@ class FileToolsTest extends BaseTest {
         Assertions.assertEquals("keep existing file", Files.readString(outputZip));
     }
 
+    @Test
+    void genserviceRendersServiceFieldsForUserScope() {
+        var unit = FileTools.GenService.render(
+            "Worker 100%",
+            "/usr/bin/java -jar /opt/worker.jar",
+            "/opt/worker",
+            "",
+            "user"
+        );
+
+        Assertions.assertTrue(unit.contains("Description=Worker 100%%\n"));
+        Assertions.assertTrue(unit.contains("ExecStart=/usr/bin/java -jar /opt/worker.jar\n"));
+        Assertions.assertTrue(unit.contains("WorkingDirectory=/opt/worker\n"));
+        Assertions.assertTrue(unit.contains("WantedBy=default.target\n"));
+    }
+
+    @Test
+    void genserviceRejectsMultilineServiceValues() {
+        Assertions.assertThrows(IllegalArgumentException.class, () ->
+            FileTools.GenService.render(
+                "Worker\nUser=root",
+                "/usr/bin/java -jar /opt/worker.jar",
+                "",
+                "worker",
+                "system"
+            )
+        );
+    }
+
+    @Test
+    void genserviceUsesDefaultTargetWhenRegistrationIsNotSelected() {
+        var unit = FileTools.GenService.render("Worker", "/usr/bin/worker", "", "", "none");
+
+        Assertions.assertTrue(unit.contains("WantedBy=default.target\n"));
+    }
+
     private void writeZip(Path path, List<ZipTestEntry> entries) throws Exception {
         try (ZipArchiveOutputStream zip = new ZipArchiveOutputStream(path.toFile())) {
             for (ZipTestEntry testEntry : entries) {

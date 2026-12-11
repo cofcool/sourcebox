@@ -13,8 +13,13 @@ import org.apache.commons.compress.archivers.zip.ZipFile;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.FilenameUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.jline.reader.LineReader;
+import org.jline.reader.LineReaderBuilder;
+import org.jline.terminal.Terminal;
+import org.jline.terminal.TerminalBuilder;
 
 import java.io.*;
+import java.nio.file.AccessDeniedException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
@@ -45,7 +50,8 @@ public class FileTools implements Tool {
         "delete", new Delete(),
         "foreach", new Foreach(),
         "clippings2Md", new ClippingsToMd(),
-        "zipMerger", new ZipMerger()
+        "zipMerger", new ZipMerger(),
+        "genservice", new GenService()
     );
 
     @Override
@@ -65,6 +71,270 @@ public class FileTools implements Tool {
         } else {
             args.getContext().write("Output:");
             args.getContext().write(outStr);
+        }
+    }
+
+    record GenService() implements SimpleTool {
+
+        private static final Pattern SERVICE_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_.@-]*");
+
+        @Override
+        public String run(Args args) throws Exception {
+            if (args.getContext().runnerType() != Tool.RunnerType.CLI) {
+                throw new IllegalStateException("genservice requires CLI");
+            }
+            try (Terminal terminal = TerminalBuilder.builder().system(true).build()) {
+                var reader = LineReaderBuilder.builder()
+                    .terminal(terminal)
+                    .build();
+                var name = readRequired(reader, "service name (without .service suffix)");
+                if (name.endsWith(".service")) {
+                    name = name.substring(0, name.length() - ".service".length());
+                }
+                if (!SERVICE_NAME.matcher(name).matches()) {
+                    throw new IllegalArgumentException(
+                        "service name can only contain letters, numbers, dots, underscores, @ and hyphens");
+                }
+
+                var description = readRequired(reader, "service description");
+                var execStart = readRequired(reader, "execution command (ExecStart, not through shell)");
+                var workingDirectory = readOptional(reader, "working directory (optional)");
+                if (!workingDirectory.isBlank() && !Path.of(workingDirectory).isAbsolute()) {
+                    throw new IllegalArgumentException("working directory must be an absolute path");
+                }
+
+                var registration = readChoice(reader, "registration scope (none/system/user)", "none",
+                    List.of("none", "system", "user"));
+                var serviceUser = registration.equals("system")
+                    ? readOptional(reader, "system user to run the service (optional)")
+                    : "";
+                var enableAtLogin = !registration.equals("none")
+                    && readYesNo(reader, "whether to enable auto-start at boot/login? [y/N]", false);
+                var startNow = !registration.equals("none")
+                    && readYesNo(reader, "whether to start the service now? [y/N]", false);
+                var output = readChoice(reader, "output method (print/file)", "print",
+                    List.of("print", "file"));
+                var outputPath = output.equals("file")
+                    ? Path.of(readWithDefault(reader, "save path", name + ".service")).toAbsolutePath()
+                    : null;
+
+                var unit = render(description, execStart, workingDirectory, serviceUser,
+                    registration);
+                var registrationPath = registrationPath(registration, name);
+                if (outputPath != null
+                    && (registrationPath == null || !outputPath.equals(registrationPath))) {
+                    writeUnitFile(outputPath, unit, reader, true);
+                }
+                if (registrationPath != null) {
+                    writeUnitFile(registrationPath, unit, reader, registration.equals("user"));
+                    runSystemctl(registration.equals("user"), "daemon-reload");
+                    if (enableAtLogin) {
+                        runSystemctl(registration.equals("user"), "enable", name + ".service");
+                    }
+                    if (startNow) {
+                        runSystemctl(registration.equals("user"), "start", name + ".service");
+                    }
+                }
+
+                var result = new StringBuilder();
+                if (output.equals("print")) {
+                    result.append(unit);
+                } else {
+                    result.append("Saved service file to ").append(outputPath);
+                }
+                if (registrationPath != null) {
+                    if (!result.isEmpty()) {
+                        result.append("\n");
+                    }
+                    result.append("Registered service at ").append(registrationPath);
+                    if (enableAtLogin) {
+                        result.append("\nEnabled at startup/login");
+                    }
+                    if (startNow) {
+                        result.append("\nStarted service");
+                    }
+                }
+                return result.toString();
+            }
+        }
+
+        private static String readRequired(LineReader reader, String prompt) {
+            while (true) {
+                var value = readInput(reader, prompt + ": ").trim();
+                if (!value.isEmpty()) {
+                    return singleLine(value, prompt);
+                }
+                reader.getTerminal().writer().println(prompt + " is required");
+                reader.getTerminal().writer().flush();
+            }
+        }
+
+        private static String readOptional(LineReader reader, String prompt) {
+            var value = readInput(reader, prompt + ": ").trim();
+            return value.isEmpty() ? "" : singleLine(value, prompt);
+        }
+
+        private static String readWithDefault(LineReader reader, String prompt, String defaultValue) {
+            var value = readInput(reader, prompt + " [" + defaultValue + "]: ").trim();
+            return value.isEmpty() ? defaultValue : value;
+        }
+
+        private static String readChoice(
+            LineReader reader,
+            String prompt,
+            String defaultValue,
+            List<String> choices
+        ) {
+            while (true) {
+                var value = readInput(reader, prompt + " [" + defaultValue + "]: ").trim();
+                if (value.isEmpty()) {
+                    return defaultValue;
+                }
+                value = value.toLowerCase(Locale.ROOT);
+                if (choices.contains(value)) {
+                    return value;
+                }
+                reader.getTerminal().writer().println("please choose from: " + String.join("/", choices));
+                reader.getTerminal().writer().flush();
+            }
+        }
+
+        private static boolean readYesNo(LineReader reader, String prompt, boolean defaultValue) {
+            while (true) {
+                var value = readInput(reader, prompt + " ").trim().toLowerCase(Locale.ROOT);
+                if (value.isEmpty()) {
+                    return defaultValue;
+                }
+                if (Set.of("y", "yes").contains(value)) {
+                    return true;
+                }
+                if (Set.of("n", "no").contains(value)) {
+                    return false;
+                }
+                reader.getTerminal().writer().println("please enter y or n");
+                reader.getTerminal().writer().flush();
+            }
+        }
+
+        private static String readInput(LineReader reader, String prompt) {
+            var value = reader.readLine(prompt);
+            if (value == null) {
+                throw new IllegalStateException("Interactive input ended");
+            }
+            return value;
+        }
+
+        private static String singleLine(String value, String field) {
+            if (value.indexOf('\n') >= 0 || value.indexOf('\r') >= 0 || value.indexOf('\0') >= 0) {
+                throw new IllegalArgumentException(field + " cannot contain newline or null characters");
+            }
+            return value;
+        }
+
+        static String render(
+            String description,
+            String execStart,
+            String workingDirectory,
+            String serviceUser,
+            String registration
+        ) {
+            var unit = new StringBuilder("[Unit]\n")
+                .append("Description=").append(escapeUnitValue(description)).append("\n\n")
+                .append("[Service]\n")
+                .append("Type=simple\n")
+                .append("ExecStart=").append(singleLine(execStart, "ExecStart")).append('\n');
+            if (!workingDirectory.isBlank()) {
+                unit.append("WorkingDirectory=")
+                    .append(escapeUnitValue(workingDirectory))
+                    .append('\n');
+            }
+            if (!serviceUser.isBlank()) {
+                unit.append("User=").append(escapeUnitValue(serviceUser)).append('\n');
+            }
+            return unit.append("\n[Install]\n")
+                .append("WantedBy=")
+                .append(registration.equals("system") ? "multi-user.target" : "default.target")
+                .append('\n')
+                .toString();
+        }
+
+        private static String escapeUnitValue(String value) {
+            return singleLine(value, "unit value")
+                .replace("\\", "\\\\")
+                .replace("%", "%%");
+        }
+
+        private static Path registrationPath(String registration, String name) {
+            return switch (registration) {
+                case "system" -> Path.of("/etc/systemd/system", name + ".service");
+                case "user" -> {
+                    var configHome = System.getenv("XDG_CONFIG_HOME");
+                    var base = configHome == null || configHome.isBlank()
+                        ? Path.of(System.getProperty("user.home"), ".config")
+                        : Path.of(configHome);
+                    yield base.resolve("systemd/user").resolve(name + ".service").toAbsolutePath();
+                }
+                default -> null;
+            };
+        }
+
+        private static void writeUnitFile(
+            Path path,
+            String unit,
+            LineReader reader,
+            boolean createParentDirectories
+        ) throws IOException {
+            if (Files.isSymbolicLink(path)) {
+                throw new IllegalArgumentException("symbolic link is not allowed: " + path);
+            }
+            var parent = path.getParent();
+            if (parent != null && createParentDirectories) {
+                Files.createDirectories(parent);
+            }
+            if (parent != null && !Files.isDirectory(parent)) {
+                throw new IllegalArgumentException("directory does not exist: " + parent);
+            }
+            if (Files.exists(path)
+                && !readYesNo(reader, "file already exists, do you want to overwrite " + path + "? [y/N]", false)) {
+                throw new IllegalStateException("operation cancelled, not overwriting existing file: " + path);
+            }
+            try {
+                Files.writeString(
+                    path,
+                    unit,
+                    StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE,
+                    StandardOpenOption.TRUNCATE_EXISTING,
+                    StandardOpenOption.WRITE
+                );
+            } catch (AccessDeniedException e) {
+                throw new AccessDeniedException(path.toString(), null,
+                    "no write permission; please run as root to register system services");
+            }
+        }
+
+        private static void runSystemctl(boolean userService, String... arguments) throws Exception {
+            var command = new ArrayList<String>();
+            command.add("systemctl");
+            if (userService) {
+                command.add("--user");
+            }
+            command.addAll(List.of(arguments));
+            var process = new ProcessBuilder(command)
+                .redirectErrorStream(true)
+                .start();
+            var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            var exitCode = process.waitFor();
+            if (exitCode != 0) {
+                throw new IllegalStateException(
+                    "Command failed (" + String.join(" ", command) + ", exit " + exitCode + ")"
+                        + (output.isBlank() ? "" : ":\n" + output.stripTrailing()));
+            }
+        }
+
+        @Override
+        public boolean shouldWriteOut(Args args) {
+            return false;
         }
     }
 

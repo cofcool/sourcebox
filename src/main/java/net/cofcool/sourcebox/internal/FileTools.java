@@ -6,6 +6,8 @@ import lombok.NoArgsConstructor;
 import net.cofcool.sourcebox.Tool;
 import net.cofcool.sourcebox.ToolName;
 import net.cofcool.sourcebox.util.JsonUtil;
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilderFactory;
 import org.apache.commons.compress.archivers.zip.UnicodePathExtraField;
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
 import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream;
@@ -40,6 +42,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.zip.ZipException;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+import org.xml.sax.SAXException;
 
 public class FileTools implements Tool {
 
@@ -51,7 +56,8 @@ public class FileTools implements Tool {
         "foreach", new Foreach(),
         "clippings2Md", new ClippingsToMd(),
         "zipMerger", new ZipMerger(),
-        "genservice", new GenService()
+        "genService", new GenService(),
+        "link2Md", new LinkCovertTool()
     );
 
     @Override
@@ -828,12 +834,171 @@ public class FileTools implements Tool {
         }
     }
 
+    record LinkCovertTool() implements Tool.SimpleTool {
+
+        private static final String DESKTOP_EXTENSION = ".desktop";
+        private static final String WEBLOC_EXTENSION = ".webloc";
+
+        @Override
+        public String run(Tool.Args args) throws Exception {
+            var input = Path.of(args.readArg("path").requiredVal("path must be specified"));
+            if (!Files.exists(input)) {
+                throw new FileNotFoundException("Link input does not exist: " + input);
+            }
+            if (!Files.isDirectory(input)) {
+                return convert(input);
+            }
+
+            try (var files = Files.list(input)) {
+                var converted = new ArrayList<String>();
+                for (var file : files
+                    .filter(Files::isRegularFile)
+                    .filter(LinkCovertTool::isSupported)
+                    .sorted()
+                    .toList()) {
+                    converted.add(convert(file));
+                }
+                return String.join("\n", converted);
+            }
+        }
+
+        static String convert(Path file) throws IOException, SAXException,
+            javax.xml.parsers.ParserConfigurationException {
+            if (!Files.isRegularFile(file)) {
+                throw new IllegalArgumentException("Link input is not a regular file: " + file);
+            }
+
+            var filename = file.getFileName().toString();
+            var lowerName = filename.toLowerCase(Locale.ROOT);
+            var title = filename.substring(0, filename.lastIndexOf('.'));
+            var url = switch (extension(lowerName)) {
+                case DESKTOP_EXTENSION -> readDesktop(file);
+                case WEBLOC_EXTENSION -> readWebloc(file);
+                default -> throw new IllegalArgumentException("Unsupported link file: " + file);
+            };
+            if (url.isBlank()) {
+                throw new IllegalArgumentException("No URL found in link file: " + file);
+            }
+            if (url.indexOf('\n') >= 0 || url.indexOf('\r') >= 0 || url.indexOf('\0') >= 0) {
+                throw new IllegalArgumentException("URL must not contain line breaks: " + file);
+            }
+
+            return "* [" + escapeMarkdownLabel(title) + "](" + escapeMarkdownUrl(url) + ")";
+        }
+
+        private static boolean isSupported(Path path) {
+            var name = path.getFileName().toString().toLowerCase(Locale.ROOT);
+            return name.endsWith(DESKTOP_EXTENSION) || name.endsWith(WEBLOC_EXTENSION);
+        }
+
+        private static String extension(String filename) {
+            if (filename.endsWith(DESKTOP_EXTENSION)) {
+                return DESKTOP_EXTENSION;
+            }
+            if (filename.endsWith(WEBLOC_EXTENSION)) {
+                return WEBLOC_EXTENSION;
+            }
+            return "";
+        }
+
+        private static String readDesktop(Path file) throws IOException {
+            var inDesktopEntry = false;
+            String url = null;
+            for (var line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+                var value = line.trim();
+                if (value.startsWith("[") && value.endsWith("]")) {
+                    inDesktopEntry = value.equals("[Desktop Entry]");
+                } else if (inDesktopEntry && !value.isEmpty() && !value.startsWith("#")) {
+                    var separator = value.indexOf('=');
+                    if (separator > 0 && value.substring(0, separator).equals("URL")) {
+                        url = unescapeDesktopValue(value.substring(separator + 1));
+                        break;
+                    }
+                }
+            }
+            return url == null ? "" : url.trim();
+        }
+
+        private static String unescapeDesktopValue(String value) {
+            var result = new StringBuilder(value.length());
+            for (int i = 0; i < value.length(); i++) {
+                char current = value.charAt(i);
+                if (current == '\\' && i + 1 < value.length()) {
+                    char escaped = value.charAt(++i);
+                    result.append(switch (escaped) {
+                        case 's' -> ' ';
+                        case 'n' -> '\n';
+                        case 't' -> '\t';
+                        case 'r' -> '\r';
+                        case '\\' -> '\\';
+                        default -> escaped;
+                    });
+                } else {
+                    result.append(current);
+                }
+            }
+            return result.toString();
+        }
+
+        private static String readWebloc(Path file) throws IOException, SAXException,
+            javax.xml.parsers.ParserConfigurationException {
+            var factory = DocumentBuilderFactory.newInstance();
+            factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+            factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+            factory.setXIncludeAware(false);
+            factory.setExpandEntityReferences(false);
+            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+
+            var builder = factory.newDocumentBuilder();
+            builder.setErrorHandler(new org.xml.sax.helpers.DefaultHandler() {
+                @Override
+                public void error(org.xml.sax.SAXParseException e) throws SAXException {
+                    throw e;
+                }
+
+            });
+            var document = builder.parse(file.toFile());
+            var keys = document.getElementsByTagName("key");
+            for (int i = 0; i < keys.getLength(); i++) {
+                var key = keys.item(i);
+                if (!"URL".equals(key.getTextContent().trim())) {
+                    continue;
+                }
+                Node value = key.getNextSibling();
+                while (value != null && value.getNodeType() != Node.ELEMENT_NODE) {
+                    value = value.getNextSibling();
+                }
+                if (value instanceof Element element && element.getTagName().equals("string")) {
+                    return element.getTextContent().trim();
+                }
+            }
+            return "";
+        }
+
+        private static String escapeMarkdownLabel(String value) {
+            return value.replace("\\", "\\\\")
+                .replace("[", "\\[")
+                .replace("]", "\\]");
+        }
+
+        private static String escapeMarkdownUrl(String value) {
+            return value.trim()
+                .replace(" ", "%20")
+                .replace("\\", "\\\\")
+                .replace("(", "\\(")
+                .replace(")", "\\)");
+        }
+    }
+
     @Override
     public Args config() {
         return new Args()
             .arg(new Arg("util", null, "util name, support: " + utilMap.keySet(), true, "count"))
-            .arg(new Arg("path", null, "input file path", true, "./demo.csv"))
-            .arg(new Arg("out", null, "output file path, if none will use stdout", false, "./output.csv"))
+            .arg(new Arg("path", null, "input file path", false, "./demo.csv", FileType.file))
+            .arg(new Arg("out", null, "output file path, if none will use stdout", false, "./output.csv", FileType.file))
             .arg(new Arg("samplePath", null, "sample file path, when using count, this parameter should be set", false, "./sample.csv"))
             .arg(new Arg("threadSize", "1", "count thread size, when using count, this parameter can be set", false, null))
             .arg(new Arg("splitIdx", null, "split by index, when using split, this parameter can be set", false, "2"))

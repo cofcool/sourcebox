@@ -308,6 +308,69 @@ class FileToolsTest extends BaseTest {
         Assertions.assertTrue(unit.contains("WantedBy=default.target\n"));
     }
 
+    @Test
+    void link2MdConvertsDesktopFilesToMarkdown() throws Exception {
+        var desktop = Files.writeString(tmpDir.resolve("My [Link].desktop"), """
+            [Desktop Entry]
+            Type=Link
+            Name=My Link
+            URL=https://example.com/a\\sb
+            """);
+
+        Assertions.assertEquals(
+            "* [My \\[Link\\]](https://example.com/a%20b)",
+            FileTools.LinkCovertTool.convert(desktop)
+        );
+    }
+
+    @Test
+    void link2MdConvertsWeblocFilesToMarkdown() throws Exception {
+        var webloc = Files.writeString(tmpDir.resolve("Apple.webloc"), """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0"><dict>
+              <key>URL</key><string>https://example.com/a?x=1&amp;y=2</string>
+            </dict></plist>
+            """);
+
+        Assertions.assertEquals(
+            "* [Apple](https://example.com/a?x=1&y=2)",
+            FileTools.LinkCovertTool.convert(webloc)
+        );
+    }
+
+    @Test
+    void link2MdConvertsSupportedFilesInDirectoryToOneString() throws Exception {
+        Files.writeString(tmpDir.resolve("b.webloc"), """
+            <plist><dict><key>URL</key><string>https://example.com/b</string></dict></plist>
+            """);
+        Files.writeString(tmpDir.resolve("a.desktop"), """
+            [Desktop Entry]
+            URL=https://example.com/a
+            """);
+        Files.writeString(tmpDir.resolve("ignored.txt"), "not a link");
+
+        var output = new FileTools.LinkCovertTool().run(
+            args.arg("path", tmpDir.toString())
+        );
+
+        Assertions.assertEquals(
+            "* [a](https://example.com/a)\n* [b](https://example.com/b)",
+            output
+        );
+    }
+
+    @Test
+    void link2MdRejectsFilesWithoutUrl() throws Exception {
+        var desktop = Files.writeString(tmpDir.resolve("missing.desktop"), """
+            [Desktop Entry]
+            Name=Missing URL
+            """);
+
+        Assertions.assertThrows(IllegalArgumentException.class,
+            () -> FileTools.LinkCovertTool.convert(desktop));
+    }
+
     private void writeZip(Path path, List<ZipTestEntry> entries) throws Exception {
         try (ZipArchiveOutputStream zip = new ZipArchiveOutputStream(path.toFile())) {
             for (ZipTestEntry testEntry : entries) {

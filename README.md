@@ -170,20 +170,13 @@
 * 根据传入的字符或索引切割文件内容，使用: `./sourcebox.sh --tool=fileTools --util=split --path=data.csv --splitIdx=2`
 * 查找重复文件，使用: `./sourcebox.sh --tool=fileTools --util=dup --path=./`
 * 遍历文件并对其执行自定义命令，使用 `./sourcebox.sh --tool=fileTools --util=foreach  --path=./ --foreachDo='file $file'`
-* 生成 systemd 服务文件，使用 `./sourcebox.sh --tool=fileTools --util=genservice`
+* 生成 systemd 服务文件，使用 `./sourcebox.sh --tool=fileTools --util=genService`
+* 将 `.desktop` / `.webloc` 链接文件转换为 Markdown 链接，使用 `./sourcebox.sh --tool=fileTools --util=link2Md --path=./links`
 
 ## 网络工具
 
 * IP 信息查询，`./sourcebox.sh --tool=netUtils --util=ip --in=127.0.0.1`
 * DNS 查询，`./sourcebox.sh --tool=netUtils --util=dns --in=github.com`
-
-## 阅读软件笔记、高亮导出为 markdown 文件
-
-支持 Kindle、Moon+ Reader
-
-## LinkCovertTool
-
-Java，可把后缀为`.desktop`，`.webloc`的多个网页快捷文件提取到链接并输出到Markdown文件。
 
 ## JSON 格式化
 

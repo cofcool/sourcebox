@@ -4,7 +4,6 @@ import net.cofcool.sourcebox.internal.*;
 
 public enum ToolName {
     shell("run shell command", ShellStarter.class),
-    link2Tool("convert link file to md", LinkCovertTool.class),
     gitCommits2Log("generate changelog file from git commit log", GitCommitsToChangelog.class),
     converts("some simple utilities about string, like base64 encode", Converts.class),
     json2POJO("convert json structure to POJO class", JsonToPojo.class),
@@ -14,7 +13,6 @@ public enum ToolName {
     json("make json more readable", JsonFormatter.class),
     htmlDown("download html from links", HtmlDownloader.class),
     cHelper("manage commands, like alias, tag...", CommandHelper.class),
-    generate("generate code from template", CodeGenerator.class),
     analysisDiff("analysis diff file", DiffAnalysis.class),
     fileTools("some utils about file", FileTools.class),
     netUtils("some utils about network", NetworkUtils.class),

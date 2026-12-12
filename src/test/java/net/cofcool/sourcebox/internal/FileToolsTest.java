@@ -13,6 +13,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -369,6 +371,50 @@ class FileToolsTest extends BaseTest {
 
         Assertions.assertThrows(IllegalArgumentException.class,
             () -> FileTools.LinkCovertTool.convert(desktop));
+    }
+
+    @Test
+    void getRecyclePathReadsOriginalPathFromTrashInfo() throws Exception {
+        var trash = Files.createDirectories(tmpDir.resolve(".Trash-1000"));
+        var files = Files.createDirectories(trash.resolve("files"));
+        var info = Files.createDirectories(trash.resolve("info"));
+        Files.writeString(files.resolve("deleted.txt"), "trashed");
+        Files.writeString(info.resolve("deleted.txt.trashinfo"), """
+            [Trash Info]
+            Path=/home/user/My%20Files/%E6%B5%8B%E8%AF%95.txt
+            DeletionDate=2026-12-12T10:00:00
+            """);
+        Files.writeString(info.resolve("orphan.txt.trashinfo"), """
+            [Trash Info]
+            Path=/home/user/orphan.txt
+            """);
+
+        var result = new FileTools.GetRecycleFilePath().run(
+            args.arg("path", trash.toString())
+        );
+
+        Assertions.assertEquals("/home/user/My Files/测试.txt", result);
+    }
+
+    @Test
+    void getRecyclePathReadsLongWindowsOriginalPath() throws Exception {
+        var originalPath = "C:\\Users\\user\\Documents\\a-long-original-file-name.txt";
+        var pathBytes = originalPath.getBytes(StandardCharsets.UTF_16LE);
+        var metadata = ByteBuffer.allocate(28 + pathBytes.length)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putLong(1)
+            .putLong(1234)
+            .putLong(0)
+            .putInt(originalPath.length())
+            .put(pathBytes)
+            .array();
+        Files.write(tmpDir.resolve("$I1234567890"), metadata);
+
+        var result = new FileTools.GetRecycleFilePath().run(
+            args.arg("path", tmpDir.toString())
+        );
+
+        Assertions.assertEquals(originalPath, result);
     }
 
     private void writeZip(Path path, List<ZipTestEntry> entries) throws Exception {

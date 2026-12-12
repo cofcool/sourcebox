@@ -21,6 +21,8 @@ import org.jline.terminal.Terminal;
 import org.jline.terminal.TerminalBuilder;
 
 import java.io.*;
+import java.net.URLDecoder;
+import java.nio.ByteOrder;
 import java.nio.file.AccessDeniedException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -41,6 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.zip.ZipException;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
@@ -57,7 +60,8 @@ public class FileTools implements Tool {
         "clippings2Md", new ClippingsToMd(),
         "zipMerger", new ZipMerger(),
         "genService", new GenService(),
-        "link2Md", new LinkCovertTool()
+        "link2Md", new LinkCovertTool(),
+        "getRecyclePath", new GetRecycleFilePath()
     );
 
     @Override
@@ -990,6 +994,104 @@ public class FileTools implements Tool {
                 .replace("\\", "\\\\")
                 .replace("(", "\\(")
                 .replace(")", "\\)");
+        }
+    }
+
+    record GetRecycleFilePath() implements SimpleTool {
+
+        private List<String> getOriginalPaths(Path recycleBin) throws IOException {
+            var paths = new LinkedHashSet<String>();
+
+            try (Stream<Path> files = Files.walk(recycleBin)) {
+                for (Path file : files.filter(Files::isRegularFile).toList()) {
+                    var filename = file.getFileName().toString();
+                    if (filename.startsWith("$I")) {
+                        var originalPath = parseWindowsMetadata(file);
+                        if (originalPath != null) {
+                            paths.add(originalPath);
+                        }
+                    } else if (filename.endsWith(".trashinfo")) {
+                        var originalPath = parseLinuxMetadata(file);
+                        if (originalPath != null) {
+                            paths.add(originalPath);
+                        }
+                    }
+                }
+            }
+
+            return List.copyOf(paths);
+        }
+
+        private String parseWindowsMetadata(Path file) throws IOException {
+            byte[] header;
+            try (var input = Files.newInputStream(file)) {
+                header = input.readNBytes(28);
+            }
+            if (header.length < 28) {
+                return null;
+            }
+
+            ByteBuffer buffer = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
+
+            long version = buffer.getLong(0);
+            if (version != 1 && version != 2) {
+                return null;
+            }
+
+            long pathLength = Integer.toUnsignedLong(buffer.getInt(24));
+            long pathBytes = pathLength * Character.BYTES;
+            if (pathLength == 0 || pathBytes > 1024 * 1024) {
+                return null;
+            }
+
+            byte[] pathData;
+            try (var input = Files.newInputStream(file)) {
+                input.skipNBytes(28);
+                pathData = input.readNBytes((int) pathBytes);
+            }
+            if (pathData.length != pathBytes) {
+                return null;
+            }
+            return StandardCharsets.UTF_16LE.decode(ByteBuffer.wrap(pathData))
+                .toString()
+                .replace("\0", "");
+        }
+
+        private String parseLinuxMetadata(Path infoFile) throws IOException {
+            var section = false;
+            String encodedPath = null;
+            for (String line : Files.readAllLines(infoFile, StandardCharsets.UTF_8)) {
+                var value = line.trim();
+                if (value.startsWith("[") && value.endsWith("]")) {
+                    section = value.equals("[Trash Info]");
+                } else if (section && value.startsWith("Path=")) {
+                    encodedPath = value.substring("Path=".length());
+                    break;
+                }
+            }
+            if (encodedPath == null || encodedPath.isBlank()) {
+                return null;
+            }
+
+            var infoDirectory = infoFile.getParent();
+            if (infoDirectory == null || infoDirectory.getParent() == null) {
+                return null;
+            }
+            var trashedFile = infoDirectory.getParent()
+                .resolve("files")
+                .resolve(infoFile.getFileName().toString().substring(
+                    0, infoFile.getFileName().toString().length() - ".trashinfo".length()));
+            if (!Files.isRegularFile(trashedFile)) {
+                return null;
+            }
+
+            return URLDecoder.decode(encodedPath.replace("+", "%2B"), StandardCharsets.UTF_8);
+        }
+
+        @Override
+        public String run(Args args) throws Exception {
+            Path recycleBin = Paths.get(args.readArg("path").val());
+            return String.join("\n", getOriginalPaths(recycleBin));
         }
     }
 

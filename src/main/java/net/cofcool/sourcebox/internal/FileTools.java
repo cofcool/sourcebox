@@ -1003,7 +1003,7 @@ public class FileTools implements Tool {
             var paths = new LinkedHashSet<String>();
 
             try (Stream<Path> files = Files.walk(recycleBin)) {
-                for (Path file : files.filter(Files::isRegularFile).toList()) {
+                for (Path file : files.filter(Files::isRegularFile).sorted().toList()) {
                     var filename = file.getFileName().toString();
                     if (filename.startsWith("$I")) {
                         var originalPath = parseWindowsMetadata(file);
@@ -1081,7 +1081,7 @@ public class FileTools implements Tool {
                 .resolve("files")
                 .resolve(infoFile.getFileName().toString().substring(
                     0, infoFile.getFileName().toString().length() - ".trashinfo".length()));
-            if (!Files.isRegularFile(trashedFile)) {
+            if (!Files.exists(trashedFile)) {
                 return null;
             }
 

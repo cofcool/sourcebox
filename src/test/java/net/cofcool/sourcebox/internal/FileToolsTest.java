@@ -379,10 +379,16 @@ class FileToolsTest extends BaseTest {
         var files = Files.createDirectories(trash.resolve("files"));
         var info = Files.createDirectories(trash.resolve("info"));
         Files.writeString(files.resolve("deleted.txt"), "trashed");
+        Files.createDirectories(files.resolve("deleted-folder"));
         Files.writeString(info.resolve("deleted.txt.trashinfo"), """
             [Trash Info]
             Path=/home/user/My%20Files/%E6%B5%8B%E8%AF%95.txt
             DeletionDate=2026-12-12T10:00:00
+            """);
+        Files.writeString(info.resolve("deleted-folder.trashinfo"), """
+            [Trash Info]
+            Path=/home/user/My%20Files/deleted-folder
+            DeletionDate=2026-12-12T10:01:00
             """);
         Files.writeString(info.resolve("orphan.txt.trashinfo"), """
             [Trash Info]
@@ -393,7 +399,10 @@ class FileToolsTest extends BaseTest {
             args.arg("path", trash.toString())
         );
 
-        Assertions.assertEquals("/home/user/My Files/测试.txt", result);
+        Assertions.assertEquals(
+            "/home/user/My Files/deleted-folder\n/home/user/My Files/测试.txt",
+            result
+        );
     }
 
     @Test

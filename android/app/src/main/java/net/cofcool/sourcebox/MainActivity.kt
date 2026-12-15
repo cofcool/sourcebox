@@ -42,8 +42,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -203,15 +205,19 @@ private fun configurePhotoDiskCache(context: android.content.Context) {
 
 class MainActivity : ComponentActivity() {
     private val sharedText = mutableStateOf<String?>(null)
+    private val sharedFiles = mutableStateOf<List<Uri>>(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configurePhotoDiskCache(applicationContext)
         sharedText.value = intent.sharedPlainText()
+        sharedFiles.value = intent.sharedFileUris()
         setContent {
             SourceboxApp(
                 sharedText = sharedText.value,
-                onShareConsumed = { sharedText.value = null }
+                onShareConsumed = { sharedText.value = null },
+                sharedFiles = sharedFiles.value,
+                onSharedFilesConsumed = { sharedFiles.value = emptyList() }
             )
         }
     }
@@ -220,12 +226,33 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         sharedText.value = intent.sharedPlainText()
+        val incomingFiles = intent.sharedFileUris()
+        if (incomingFiles.isNotEmpty()) {
+            sharedFiles.value = (sharedFiles.value + incomingFiles).distinct()
+        }
     }
+}
+
+@Suppress("DEPRECATION")
+private fun Intent.sharedFileUris(): List<Uri> {
+    val sharedUris = mutableListOf<Uri>()
+    when (action) {
+        Intent.ACTION_SEND -> getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let(sharedUris::add)
+        Intent.ACTION_SEND_MULTIPLE ->
+            getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let(sharedUris::addAll)
+    }
+    clipData?.let { data ->
+        for (index in 0 until data.itemCount) {
+            data.getItemAt(index).uri?.let(sharedUris::add)
+        }
+    }
+    return sharedUris.distinct()
 }
 
 private fun Intent.sharedPlainText(): String? {
     val mimeType = type?.substringBefore(';')?.trim()
     if (action != Intent.ACTION_SEND || !mimeType.equals("text/plain", ignoreCase = true)) return null
+    if (sharedFileUris().isNotEmpty()) return null
     return getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf(String::isNotBlank)
 }
 
@@ -247,9 +274,12 @@ private val moreToolPages = setOf(
 private fun SourceboxApp(
     sharedText: String?,
     onShareConsumed: () -> Unit,
+    sharedFiles: List<Uri>,
+    onSharedFilesConsumed: () -> Unit,
     vm: ToolboxViewModel = viewModel()
 ) {
     var page by remember { mutableStateOf("tools") }
+    var lanShareQueuedFiles by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var showShareTargetDialog by remember { mutableStateOf(false) }
     var selectedTool by remember { mutableStateOf<ToolInfo?>(null) }
     var selectedRecord by remember { mutableStateOf<ActionRecord?>(null) }
@@ -262,6 +292,8 @@ private fun SourceboxApp(
     var selectedSmartAlbum by remember { mutableStateOf<SmartAlbum?>(null) }
     var selectedPhoto by remember { mutableStateOf<PhotoRecord?>(null) }
     var selectedPhotoSequence by remember { mutableStateOf<List<PhotoRecord>>(emptyList()) }
+    val photoAlbumGridState = rememberLazyGridState()
+    val photoGridState = rememberLazyGridState()
     var todoReturnPage by remember { mutableStateOf("todos") }
     var bookReturnPage by remember { mutableStateOf("books") }
     var actionSearchReturnPage by remember { mutableStateOf("tools") }
@@ -350,6 +382,13 @@ private fun SourceboxApp(
     }
     LaunchedEffect(sharedText) {
         showShareTargetDialog = !sharedText.isNullOrBlank()
+    }
+    LaunchedEffect(sharedFiles) {
+        if (sharedFiles.isNotEmpty()) {
+            lanShareQueuedFiles = (lanShareQueuedFiles + sharedFiles).distinct()
+            page = "files"
+            onSharedFilesConsumed()
+        }
     }
     LaunchedEffect(page) {
         if (page in setOf("todos", "task", "todo-detail", "record-detail")) {
@@ -615,6 +654,8 @@ private fun SourceboxApp(
                     modifier = Modifier.padding(padding),
                     initialAlbum = selectedPhotoAlbum,
                     initialSmartAlbum = selectedSmartAlbum,
+                    albumGridState = photoAlbumGridState,
+                    photoGridState = photoGridState,
                     onOpenAlbum = {
                         selectedPhotoAlbum = it
                         selectedSmartAlbum = null
@@ -839,6 +880,8 @@ private fun SourceboxApp(
                     modifier = Modifier.padding(padding),
                     vm = vm,
                     downloadMode = false,
+                    queuedFiles = lanShareQueuedFiles,
+                    onQueuedFilesChange = { lanShareQueuedFiles = it },
                     onDownload = {
                         vm.resetLanShareDownloadState()
                         page = "files-download"
@@ -1329,6 +1372,8 @@ private fun PhotosScreen(
     modifier: Modifier,
     initialAlbum: PhotoAlbum?,
     initialSmartAlbum: SmartAlbum?,
+    albumGridState: LazyGridState,
+    photoGridState: LazyGridState,
     onOpenAlbum: (PhotoAlbum) -> Unit,
     onOpenSmartAlbum: (SmartAlbum) -> Unit,
     onOpenPhoto: (PhotoRecord, List<PhotoRecord>) -> Unit
@@ -1366,6 +1411,9 @@ private fun PhotosScreen(
     }
 
     fun openAlbum(album: PhotoAlbum) {
+        if (selectedAlbum?.id != album.id || selectedSmartAlbum != null) {
+            scope.launch { photoGridState.scrollToItem(0) }
+        }
         selectedAlbum = album
         selectedSmartAlbum = null
         onOpenAlbum(album)
@@ -1376,6 +1424,9 @@ private fun PhotosScreen(
     }
 
     fun openSmartAlbum(album: SmartAlbum) {
+        if (selectedSmartAlbum?.id != album.id || selectedAlbum != null) {
+            scope.launch { photoGridState.scrollToItem(0) }
+        }
         selectedSmartAlbum = album
         selectedAlbum = null
         onOpenSmartAlbum(album)
@@ -1400,6 +1451,7 @@ private fun PhotosScreen(
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
+                    state = albumGridState,
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1440,6 +1492,7 @@ private fun PhotosScreen(
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
+                    state = photoGridState,
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -5063,6 +5116,8 @@ private fun FilesScreen(
     modifier: Modifier,
     vm: ToolboxViewModel,
     downloadMode: Boolean,
+    queuedFiles: List<Uri> = emptyList(),
+    onQueuedFilesChange: (List<Uri>) -> Unit = {},
     onDownload: () -> Unit,
     onBackToUpload: () -> Unit
 ) {
@@ -5070,10 +5125,10 @@ private fun FilesScreen(
     val preferences = remember { context.getSharedPreferences("lan_share", android.content.Context.MODE_PRIVATE) }
     var receiverUrl by remember { mutableStateOf(preferences.getString("receiver_url", "").orEmpty()) }
     var token by remember { mutableStateOf(preferences.getString("token", "").orEmpty()) }
-    var selectedFiles by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    val selectedFiles = queuedFiles
     var remoteDirectory by remember { mutableStateOf("") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { files ->
-        selectedFiles = files
+        onQueuedFilesChange(files)
     }
 
     fun uploadSelectedFiles() {

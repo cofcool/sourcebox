@@ -1774,6 +1774,29 @@ class ToolboxViewModel(application: Application) : AndroidViewModel(application)
         saved to isDirty
     }
 
+    fun editRecordComment(comment: ActionComment, content: String) = perform(
+        onSuccess = { (saved, isDirty) ->
+            recordComments = recordComments.map { if (it.id == saved.id) saved else it }
+            message = if (isDirty) "回复已在本地修改，等待联网同步" else "回复已修改"
+        }
+    ) {
+        require(content.isNotBlank()) { "回复内容不能为空" }
+        val updated = comment.copy(
+            content = content.trim(),
+            updateTime = currentRecordDateTime()
+        )
+        val (saved, isDirty) = writeRecordDetailWithOfflineFallback(
+            offline = {
+                withContext(Dispatchers.IO) {
+                    actionDatabase.markActionCommentDirty(comment.actionId, updated)
+                }
+                updated
+            }
+        )
+        refreshPendingCount()
+        saved to isDirty
+    }
+
     fun saveRecordChecklist(actionId: String, checklist: ActionCheckList) = perform(
         onSuccess = { (saved, isDirty) ->
             recordChecklists = recordChecklists.map { if (it.id == saved.id) saved else it }

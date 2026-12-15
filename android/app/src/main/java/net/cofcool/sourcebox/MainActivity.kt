@@ -717,6 +717,7 @@ private fun SourceboxApp(
                         },
                         onSave = { vm.saveRecord(record, "", 1) },
                         onAddComment = { vm.addRecordComment(record.id, it) },
+                        onEditComment = vm::editRecordComment,
                         onAddChecklist = { content, first, last ->
                             vm.saveRecordChecklist(
                                 record.id,
@@ -4082,12 +4083,17 @@ private fun RecordDetails(
     onSelectActionReference: (ActionRecord) -> Unit,
     onSave: () -> Unit,
     onAddComment: (String) -> Unit,
+    onEditComment: (net.cofcool.sourcebox.data.ActionComment, String) -> Unit,
     onAddChecklist: (String, Int, Int) -> Unit,
     onSaveChecklist: (ActionCheckList) -> Unit,
     onDeleteChecklist: (String) -> Unit,
     onClose: () -> Unit
 ) {
     var reply by remember(record.id) { mutableStateOf("") }
+    var editingComment by remember(record.id) {
+        mutableStateOf<net.cofcool.sourcebox.data.ActionComment?>(null)
+    }
+    var editedReply by remember(record.id) { mutableStateOf("") }
     val replyFocusRequester = remember(record.id) { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     var checklistName by remember(record.id) { mutableStateOf("") }
@@ -4399,10 +4405,77 @@ private fun RecordDetails(
                         append(comment.content.substring(position))
                     }
                     Text(content)
-                    Text(comment.createTime.orEmpty(), style = MaterialTheme.typography.labelSmall)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            comment.createTime.orEmpty(),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        if (!comment.content.startsWith("sys-")) {
+                            IconButton(
+                                onClick = {
+                                    editingComment = comment
+                                    editedReply = comment.content
+                                },
+                                enabled = !busy
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = "编辑回复")
+                            }
+                        }
+                    }
                     androidx.compose.material3.HorizontalDivider()
                 }
             }
+            }
+        }
+
+        editingComment?.let { comment ->
+            Dialog(onDismissRequest = { editingComment = null }) {
+                androidx.compose.material3.Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surface
+                ) {
+                    Column(
+                        Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("编辑回复", style = MaterialTheme.typography.titleMedium)
+                        OutlinedTextField(
+                            value = editedReply,
+                            onValueChange = { editedReply = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 250.dp, max = 380.dp),
+                            label = { Text("回复内容") },
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp),
+                            minLines = 8,
+                            enabled = !busy
+                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = { editingComment = null },
+                                enabled = !busy,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                            ) { Text("取消") }
+                            TextButton(
+                                onClick = {
+                                    onEditComment(comment, editedReply)
+                                    editingComment = null
+                                },
+                                enabled = !busy && editedReply.isNotBlank(),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                            ) { Text("保存") }
+                        }
+                    }
+                }
             }
         }
     }

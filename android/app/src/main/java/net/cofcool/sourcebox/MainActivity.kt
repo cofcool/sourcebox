@@ -4378,10 +4378,11 @@ private fun RecordDetails(
                     }
                 }
             }
-            val visibleComments = if (selectedCommentTab == 0) replyComments else systemComments
+            val userComment = selectedCommentTab == 0
+            val visibleComments = if (userComment) replyComments else systemComments
             if (visibleComments.isEmpty()) {
                 Text(
-                    if (selectedCommentTab == 0) "还没有回复" else "还没有系统消息",
+                    if (userComment) "还没有回复" else "还没有系统消息",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -4389,7 +4390,7 @@ private fun RecordDetails(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     val content = buildAnnotatedString {
                         var position = 0
-                        Regex("@cl:([^\\s]+)").findAll(comment.content).forEach { match ->
+                        Regex("@cl:(\\S+)").findAll(comment.content).forEach { match ->
                             append(comment.content.substring(position, match.range.first))
                             val checklistId = match.groupValues[1]
                             val checklistContent = checklists.firstOrNull { it.id == checklistId }?.content
@@ -4404,7 +4405,7 @@ private fun RecordDetails(
                         }
                         append(comment.content.substring(position))
                     }
-                    Text(content)
+                    Text(content, maxLines = if (userComment) 6 else 50)
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -4420,9 +4421,10 @@ private fun RecordDetails(
                                     editingComment = comment
                                     editedReply = comment.content
                                 },
-                                enabled = !busy
+                                enabled = !busy,
+                                modifier = Modifier.height(18.dp)
                             ) {
-                                Icon(Icons.Default.Edit, contentDescription = "编辑回复")
+                                Icon(Icons.Default.Edit, contentDescription = "编辑回复", Modifier.size(16.dp))
                             }
                         }
                     }

@@ -1,7 +1,7 @@
 # 2026-12-19
 
 * fix some issues
-* optimize UI
+* optimize Android, Desktop
 
 # 2026-12-07
 

@@ -27,7 +27,7 @@ public record Photo(
     @Column(name = "metadata_status", type = JDBCType.VARCHAR, length = 20) String metadataStatus,
     @Column(name = "metadata_json", type = JDBCType.VARCHAR, length = 8000, nullable = true) String metadataJson,
     @Column(name = "status", type = JDBCType.VARCHAR, length = 20) String status,
-    @Column(name = "trashed_at", type = JDBCType.TIMESTAMP, nullable = true) LocalDateTime trashedAt,
+    @Column(name = "trashed_at", type = JDBCType.TIMESTAMP, nullable = true) @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime trashedAt,
     @Column(name = "create_time", type = JDBCType.TIMESTAMP) @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime createTime,
     @Column(name = "update_time", type = JDBCType.TIMESTAMP) @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime updateTime
 ) {

@@ -678,7 +678,11 @@ private fun SourceboxApp(
                         photoSequence = selectedPhotoSequence,
                         modifier = Modifier.padding(padding),
                         onPhotoChange = { selectedPhoto = it },
-                        onDeleted = { page = "photos" }
+                        onDeleted = {
+                            selectedPhoto = null
+                            selectedPhotoSequence = emptyList()
+                            page = "photos"
+                        }
                     )
                 }
                 "photo-backup" -> PhotoBackupScreen(

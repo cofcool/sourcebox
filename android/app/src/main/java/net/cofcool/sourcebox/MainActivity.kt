@@ -1047,6 +1047,33 @@ private fun TodayActionCard(
             action.remark?.takeIf(String::isNotBlank)?.let {
                 CopyableLinkText(it, style = MaterialTheme.typography.bodySmall)
             }
+            val labels = action.labels.orEmpty().split(",")
+                .map(String::trim)
+                .filter(String::isNotBlank)
+                .take(5)
+            if (!action.category.isNullOrBlank() || labels.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    action.category?.takeIf(String::isNotBlank)?.let {
+                        Text(
+                            "$it  ",
+                            modifier = Modifier.padding(vertical = 4.dp),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    labels.forEach { label ->
+                        Text(
+                            "#$label",
+                            modifier = Modifier.padding(vertical = 4.dp),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+            }
             Text(action.start.orEmpty(), style = MaterialTheme.typography.labelSmall)
         }
     }

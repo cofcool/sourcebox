@@ -42,6 +42,12 @@ android {
         versionName = "0.1.0"
     }
 
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.getByName("release")
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

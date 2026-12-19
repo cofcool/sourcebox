@@ -1207,25 +1207,25 @@ private fun MoreScreen(
         MoreToolCard(
             icon = Icons.Default.Archive,
             title = "照片",
-            description = "相册、照片查看与备份",
+            description = "相册管理",
             onClick = onPhotos
         )
         MoreToolCard(
             icon = Icons.Default.Assessment,
             title = "数据统计",
-            description = "任务等数据的统计",
+            description = "任务数据统计",
             onClick = onStatistics
         )
         MoreToolCard(
             icon = Icons.Default.Build,
             title = "服务端工具",
-            description = "后端提供的其他工具",
+            description = "Web工具",
             onClick = onServerTools
         )
         MoreToolCard(
             icon = Icons.Default.Settings,
             title = "设置",
-            description = "管理后端连接等",
+            description = "管理设置",
             onClick = onSettings
         )
     }
@@ -1479,7 +1479,7 @@ private fun PhotosScreen(
                 OutlinedButton(onClick = { showCreate = true }) { Text("新建相册") }
             }
             if (albums.isEmpty() && smartAlbums.isEmpty()) {
-                EmptyState("暂无相册。可新建相册或创建按标签筛选的智能相册。")
+                EmptyState("暂无相册")
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
@@ -2572,7 +2572,7 @@ private fun RecordBoardScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (vm.records.isEmpty()) {
-            EmptyState("还没有记录，点击右上角添加开始使用")
+            EmptyState("暂无记录")
         } else {
             vm.records.forEach { record ->
                 Card(
@@ -2865,7 +2865,7 @@ private fun ActionSearchScreen(
             }
         }
         if (vm.actionSearchResults.isEmpty()) {
-            item { EmptyState("没有匹配的行动") }
+            item { EmptyState("暂无行动") }
         } else {
             items(vm.actionSearchResults, key = { "${it.type}:${it.id}" }) { action ->
                 TodayActionCard(
@@ -2971,13 +2971,7 @@ private fun HabitBoardScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (visibleHabits.isEmpty()) {
-            EmptyState(
-                when {
-                    appliedQuery.isNotBlank() -> if (showArchived) "没有匹配的归档习惯" else "没有匹配的习惯"
-                    showArchived -> "还没有归档习惯"
-                    else -> "还没有习惯，点击右上角添加"
-                }
-            )
+            EmptyState("暂无习惯")
         } else {
             Row(
                 Modifier
@@ -3127,7 +3121,7 @@ private fun BookRecordScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (vm.books.isEmpty()) {
-            EmptyState("还没有书籍记录")
+            EmptyState("暂无书籍")
         } else {
             vm.books.forEach { book ->
                 Card(
@@ -4776,7 +4770,7 @@ private fun TodosScreen(
         .verticalScroll(rememberScrollState())
         .padding(16.dp)) {
         if (vm.todos.isEmpty()) {
-            EmptyState("暂无待办事项")
+            EmptyState("暂无待办")
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 vm.todos.forEach { todo ->

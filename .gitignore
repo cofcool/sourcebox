@@ -101,3 +101,4 @@ captures
 **/xcshareddata/WorkspaceSettings.xcsettings
 
 logs
+.env

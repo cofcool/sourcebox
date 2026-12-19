@@ -39,6 +39,7 @@
 <img src="./imgs/i1.png" width=200>
 <img src="./imgs/web.png" width=200>
 <img src="./imgs/android.png" height=200>
+<img src="./imgs/desktop.png" height=200>
 </figure>
 </div>
 

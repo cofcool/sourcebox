@@ -298,9 +298,9 @@ class SourceboxApi(context: Context) {
     private val preferences = context.getSharedPreferences("sourcebox", Context.MODE_PRIVATE)
     private val crashLogStore = CrashLogStore(context.applicationContext)
     private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
         .build()
 
     fun baseUrl(): String = preferences.getString("base_url", "").orEmpty().trim().trimEnd('/')

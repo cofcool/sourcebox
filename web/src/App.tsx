@@ -1916,7 +1916,7 @@ function TodoPage() {
         ...todo,
         state: nextState,
         type: "todo",
-        end: new Date().toISOString().replace("T", " ").slice(0, 19),
+        end: nextState === "done" ? (new Date().toISOString().replace("T", " ").slice(0, 19)) : undefined,
       });
       await loadTodos(search);
     } catch (e) {
@@ -2088,7 +2088,7 @@ function TodoDetailDialog({ todo: listTodo, onClose, onSaved }: {
         id: todo.id,
         type: "todo",
         start: todo.start ?? formatRecordDateTime(new Date()),
-        end: todo.end ?? formatRecordDateTime(new Date()),
+        end: todo.end,
       });
       setTodo((current) => current ? { ...current, ...saved } : current);
       setMessage("变更已保存");

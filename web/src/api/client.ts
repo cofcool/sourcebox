@@ -352,7 +352,6 @@ export const api = {
       state: todo.state ?? "todo",
       type: todo.type ?? "todo",
       start: todo.start ?? formatDateTime(new Date()),
-      end: todo.end ?? formatDateTime(new Date()),
     };
 
     return request<TodoRecord>("/action", {
@@ -368,7 +367,7 @@ export const api = {
         type: todo.type ?? "todo",
         state: todo.state,
         start: todo.start ?? formatDateTime(new Date()),
-        end: todo.end ?? formatDateTime(new Date()),
+        end: todo.end,
       }),
     });
   },

@@ -31,6 +31,6 @@ public record ActionType(
     }
 
     public enum Type {
-        category, device, state, label, todo, record, timer, habit, book
+        category, device, state, label, todo, record, timer, habit, book, game
     }
 }

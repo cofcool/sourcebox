@@ -24,7 +24,8 @@ public enum ToolName {
     task("repeat execute task(go)", GoAdapter.Task.class),
     mobileBackup("backup android phone files by adb(go)", GoAdapter.MobileBackup.class),
     photo("manage photo albums and scanned image directories", PhotoManager.class),
-    habits("simple habit tool", Habits.class);
+    habits("simple habit tool", Habits.class),
+    syncGame("sync Steam game library", SteamGameSync.class);
 
     private final String desc;
     private final Class<? extends Tool> tool;

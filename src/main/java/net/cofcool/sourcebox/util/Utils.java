@@ -23,6 +23,7 @@ import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.spec.KeySpec;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
@@ -158,7 +159,7 @@ public abstract class Utils {
     }
 
     public static <T> T requestAPI(String url, String methodPath, Class<T> bodyType, Function<Builder, Builder> requestAction, Consumer<Exception> errorAction) {
-        try (var client = HttpClient.newHttpClient()){
+        try (var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()){
             var builder = requestAction.apply(
                 HttpRequest
                     .newBuilder()
